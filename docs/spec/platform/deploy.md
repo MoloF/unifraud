@@ -1,5 +1,6 @@
 ---
 id: MEC-DEPLOY
+rev: 2
 class: canon
 tier: 2
 title: "Поставка"
@@ -111,6 +112,8 @@ docker compose --profile kafka --profile demo up    # стенд целиком
 | `helm-lint` | `helm lint deploy/helm/unifraud` |
 
 CI — workflow GitHub Actions в `.github/workflows/`. На каждый push и pull request он запускает `go vet ./...`, `go test -race ./...`, `spec check` и `helm lint deploy/helm/unifraud`; ошибка любого шага красит сборку.
+
+Программу `spec` workflow ставит сам: скачивает закреплённую версию из её релиза и сверяет контрольную сумму скачанного файла; при несовпадении шаг завершается ошибкой. Версия записана в workflow и поднимается коммитом. Закрытый релиз workflow читает токеном из секретов репозитория; значения токена в репозитории нет.
 
 ## Значения по умолчанию
 
