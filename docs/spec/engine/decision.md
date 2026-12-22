@@ -1,5 +1,6 @@
 ---
 id: MEC-DECISION
+rev: 2
 class: canon
 tier: 2
 title: "Решение"
@@ -86,7 +87,7 @@ links:
 | `models` | Чемпион и претенденты: версия, алгоритм, роль, скоры или вид сбоя (MEC-SCORER) |
 | `features` | Вектор признаков на момент решения: имя → число |
 | `rules_version` | Версия наложения правил (MEC-RULES) |
-| `schema` | Хэш схемы признаков (MEC-FEATURE-SCHEMA) |
+| `schema_hash` | Хэш схемы признаков (MEC-FEATURE-SCHEMA) |
 | `case_id` | Кейс, который решение открыло или дополнило |
 
 ## Что хранится
