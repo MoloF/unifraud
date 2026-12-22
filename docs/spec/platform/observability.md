@@ -1,6 +1,6 @@
 ---
 id: MEC-OBSERVABILITY
-rev: 2
+rev: 3
 class: canon
 tier: 2
 title: "Наблюдаемость и soak"
@@ -22,8 +22,8 @@ links:
 | Метрика | Тип | Метки | Смысл |
 | --- | --- | --- | --- |
 | `unifraud_records_total` | счётчик | `source` | Записи, принятые из источника |
-| `unifraud_records_unrouted_total` | счётчик | `source` | Записи, которым не нашлось маршрута |
-| `unifraud_dlq_records_total` | счётчик | `source` | Записи, ушедшие в DLQ |
+| `unifraud_records_unrouted_total` | счётчик | `source` | Записи, пропущенные без результата: не подошёл ни один маршрут, ни одно `when` не истинно или тело записи пустое (MEC-ROUTES) |
+| `unifraud_dlq_records_total` | счётчик | `source` | Записи, ушедшие в DLQ: не привелись к конверту или дали результатов больше предела одной записи (MEC-ROUTES) |
 | `unifraud_dlq_copy_errors_total` | счётчик | `source` | Неудачные отправки копий записей DLQ в `dlq_topic` (MEC-SOURCES) |
 | `unifraud_source_offset_resets_total` | счётчик | `source` | Сохранённый offset оказался вне диапазона партиции: чтение начато с самой ранней доступной записи (MEC-SOURCES) |
 | `unifraud_source_lag_records` | датчик | `source` | Lag источника: сколько записей ещё не обработано |
@@ -33,16 +33,21 @@ links:
 | `unifraud_batch_duration_seconds` | гистограмма | нет | Длительность батча: от взятия в работу до конца фиксации |
 | `unifraud_batch_commit_duration_seconds` | гистограмма | нет | Длительность фиксации батча: `Apply` и `Sync` |
 | `unifraud_events_unmatched_total` | счётчик | нет | События, которые не отобрал ни один пайплайн (MEC-PIPELINE) |
+| `unifraud_pipeline_when_errors_total` | счётчик | `pipeline` | Ошибки выполнения `when` пайплайна: событие в пайплайн не попало (MEC-PIPELINE) |
 | `unifraud_events_keyless_total` | счётчик | `pipeline` | События без ключа пайплайна: нужной связи нет, пайплайн их пропустил (MEC-ENTITY-STATE) |
 | `unifraud_events_duplicate_total` | счётчик | `pipeline` | Повторы события по его ID: пайплайн их не применил (MEC-ENTITY-STATE) |
 | `unifraud_feature_late_total` | счётчик | `pipeline`, `feature` | События старше окна признака: в окно не попали (MEC-WINDOWS) |
 | `unifraud_feature_skips_total` | счётчик | `pipeline`, `feature` | События, пропущенные для признака: `when` или `value` не вычислились либо значение не число (MEC-AGGREGATIONS) |
+| `unifraud_feature_set_overflow_total` | счётчик | `pipeline`, `feature` | Значения, не принятые в полный набор бакета у `distinct` и `entropy` (MEC-AGGREGATIONS) |
 | `unifraud_feature_nonfinite_total` | счётчик | `pipeline`, `feature` | Значения признака NaN и бесконечность, заменённые нулём в векторе (MEC-FEATURE-SCHEMA) |
+| `unifraud_rule_errors_total` | счётчик | `pipeline`, `rule` | Ошибки выполнения `when` правила: правило на событии не сработало (MEC-RULES) |
 | `unifraud_decisions_total` | счётчик | `pipeline`, `level` | Решения по итоговому уровню: `none`, `flag`, `act` |
 | `unifraud_cases_open` | датчик | `pipeline` | Открытые кейсы |
+| `unifraud_cases_suppressed_total` | счётчик | `pipeline`, `reason` | Подозрения без кейса: решение кейс не открыло; `reason` — `cooldown` (пара в охлаждении) или `limit` (достигнут предел открытых кейсов) (MEC-CASES) |
+| `unifraud_labels_no_snapshot_total` | счётчик | `pipeline` | Лейблы без снимка: у пайплайна нет состояния ключа, вектор в выборку не сохранён (MEC-LABELS) |
 | `unifraud_model_errors_total` | счётчик | `pipeline`, `kind` | Сбои скоринга модели: `error` и `timeout` |
 | `unifraud_model_schema_mismatch_total` | счётчик | `pipeline` | Решения, при которых модель не вызвана: у неё другой хэш схемы признаков (MEC-FEATURE-SCHEMA) |
-| `unifraud_training_runs_total` | счётчик | `pipeline`, `result` | Запуски обучения: `ok` и `failed` |
+| `unifraud_training_runs_total` | счётчик | `pipeline`, `result` | Проходы обучения по итогу: `done`, `skipped` и `failed` (MEC-TRAINING) |
 | `unifraud_outbox_depth` | датчик | `output` | Сообщений в очереди выхода (MEC-OUTBOX) |
 | `unifraud_outbox_oldest_age_seconds` | датчик | `output` | Возраст головы очереди выхода (MEC-OUTBOX) |
 | `unifraud_state_cache_entities` | датчик | нет | Состояний сущностей в кэше |
@@ -53,7 +58,7 @@ links:
 
 Правила:
 
-1. **Метки — из конфига и перечислений.** Значение метки — имя источника, маршрута, пайплайна, признака или выхода либо слово фиксированного перечисления. ID сущности, тип события, топик из пути запроса и текст ошибки в метки не попадают: число рядов ограничено конфигом, а не данными.
+1. **Метки — из конфига и перечислений.** Значение метки — имя источника, маршрута, пайплайна, признака, правила или выхода либо слово фиксированного перечисления. ID сущности, тип события, топик из пути запроса и текст ошибки в метки не попадают: число рядов ограничено конфигом и набором правил, а не данными.
 2. **Имена.** Префикс `unifraud_`, счётчик кончается на `_total`, длительность — в секундах, размер — в байтах; слова — словарные (MEC-GLOSSARY).
 3. **Таблица полна.** Здесь у метрики имя, тип и метки; что именно она считает, определяет механизм из столбца «Смысл». Механизм, который говорит «считается в метрике», получает для неё строку в этой таблице; новая метрика сначала появляется здесь, затем в коде. `GET /metrics` не отдаёт метрик `unifraud_`, которых нет в таблице.
 4. **Возраст считается при сборе.** Возраст lag и возраст головы очереди вычисляются в момент запроса `/metrics`, а не обновляются тем, за кем следят: у зависшего цикла или релея возраст продолжает расти.
