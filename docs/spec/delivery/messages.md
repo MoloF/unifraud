@@ -1,5 +1,6 @@
 ---
 id: MEC-MESSAGES
+rev: 2
 class: canon
 tier: 2
 title: "Сообщения наружу"
@@ -35,7 +36,7 @@ reviewed: 2026-12-22
 | `key` | строка | Ключ состояния пайплайна: ID сущности при `key: entity`, значение связи при `key: links.<имя>` |
 | `time` | строка | Момент, к которому относится сообщение: RFC 3339, UTC, с миллисекундами |
 
-`time` решения — время события, у решения обхода — время оценки; у кейса — время открытия или закрытия; у вердикта — время вердикта.
+`time` решения — время события, у решения обхода — время потока, на которое обход пересчитал признаки (MEC-SWEEP); у кейса — время открытия или закрытия; у вердикта — время вердикта.
 
 ## Поля решения
 
@@ -50,10 +51,10 @@ reviewed: 2026-12-22
 | `action` | строка | Действие, назначенное решению правилом или политикой |
 | `rules` | массив строк | Имена сработавших правил |
 | `reasons` | массив объектов | Причины решения, в порядке, в котором их выдало решение |
-| `models` | массив объектов | Скоры моделей: чемпион и претенденты |
+| `models` | массив объектов | Чемпион и претенденты: скоры или вид сбоя |
 | `features` | объект | Вектор признаков на момент решения: имя → число |
 | `rules_version` | число | Версия эффективных правил, по которой вынесено решение |
-| `schema` | строка | Хэш схемы признаков |
+| `schema_hash` | строка | Хэш схемы признаков: 64 шестнадцатеричные цифры в нижнем регистре (MEC-FEATURE-SCHEMA) |
 | `case_id` | строка | Кейс, который решение открыло или дополнило |
 
 Причина, элемент `reasons`:
@@ -65,7 +66,7 @@ reviewed: 2026-12-22
 | `text` | строка | Текст причины для человека |
 | `value` | число | Значение признака; только у `feature` |
 | `bound` | число | Типичная граница, за которую вышло значение; только у `feature` |
-| `weight` | число | Вес причины среди причин решения |
+| `weight` | число | Вес причины среди причин решения; веса причин одного решения в сумме дают 1 (MEC-DECISION) |
 
 Модель, элемент `models`:
 
@@ -76,6 +77,9 @@ reviewed: 2026-12-22
 | `role` | строка | `champion` или `challenger` |
 | `score` | число | Калиброванный скор в [0,1] |
 | `raw_score` | число | Сырой скор модели |
+| `error` | строка | Вид сбоя, когда модель не дала скор: `timeout`, `error` или `schema_mismatch` (MEC-SCORER) |
+
+Элемент несёт либо `score` и `raw_score`, либо `error`: у модели, не давшей скор, скоров нет, у давшей — нет `error`.
 
 ## Поля вердикта
 
@@ -136,7 +140,7 @@ ID — функция полей сообщения: счётчика и слу�
 
 Сообщение — один объект JSON в UTF-8 одной строкой, без переводов строки внутри. Порядок полей фиксирован: общие поля, затем поля вида, в порядке таблиц выше; ключи `features` отсортированы по имени. Тело сериализуется один раз, при записи в очередь выходов, и при повторной отправке не пересобирается.
 
-Строковое поле без значения в сообщении отсутствует: например, `case_id`, когда решение не коснулось кейса; `event_id` и `event_type` у решения обхода; `action`, когда действие не назначено; `note`, когда заметки нет. Массивы и `features` присутствуют всегда, пустые тоже: `"rules": []`.
+Строковое поле без значения в сообщении отсутствует: например, `case_id`, когда решение не коснулось кейса; `event_id` и `event_type` у решения обхода; `action`, когда действие не назначено; `note`, когда заметки нет; `error` у модели, давшей скор. Числовые `score` и `raw_score` элемента `models` отсутствуют у модели, не давшей скор. Массивы и `features` присутствуют всегда, пустые тоже: `"rules": []`.
 
 ## Совместимость
 
@@ -167,9 +171,9 @@ ID — функция полей сообщения: счётчика и слу�
   "action": "review",
   "rules": ["many-failed-deposits"],
   "reasons": [
-    {"kind": "rule", "name": "many-failed-deposits", "text": "5 or more failed deposits in 10 minutes", "weight": 0.5},
-    {"kind": "feature", "name": "failed_deposits_10m", "text": "failed_deposits_10m is above its typical range", "value": 7, "bound": 2, "weight": 0.34},
-    {"kind": "feature", "name": "deposits_1h", "text": "deposits_1h is above its typical range", "value": 9, "bound": 4, "weight": 0.16}
+    {"kind": "rule", "name": "many-failed-deposits", "text": "5 or more failed deposits in 10 minutes", "weight": 0.375},
+    {"kind": "feature", "name": "failed_deposits_10m", "text": "failed_deposits_10m is above its typical range", "value": 7, "bound": 2, "weight": 0.3125},
+    {"kind": "feature", "name": "deposits_1h", "text": "deposits_1h is above its typical range", "value": 9, "bound": 4, "weight": 0.3125}
   ],
   "models": [
     {"version": "v7", "algo": "iforest", "role": "champion", "score": 0.9993, "raw_score": 0.712},
@@ -177,10 +181,12 @@ ID — функция полей сообщения: счётчика и слу�
   ],
   "features": {"deposit_sum_24h": 6.21, "deposits_1h": 9, "failed_deposits_10m": 7},
   "rules_version": 12,
-  "schema": "9f3a6c1e5b7d2a40",
+  "schema_hash": "b93ae933f2afeeed3d3e63a227a61638cbb05dfcd28555f29717084f1dbb13a1",
   "case_id": "c-000184"
 }
 ```
+
+Веса причин посчитаны по MEC-DECISION. В `feature_stats` чемпиона медиана `failed_deposits_10m` равна 1, медиана `deposits_1h` — 3: отклонение каждого признака — 6, силы причин — 1, 5/6 и 5/6, веса — 0.375, 0.3125 и 0.3125.
 
 Антифрод, вердикт администратора по тому же кейсу.
 
@@ -199,8 +205,9 @@ ID — функция полей сообщения: счётчика и слу�
   "by": "admin",
   "note": "Seven failed deposits from three cards, then a withdrawal request.",
   "reasons": [
-    {"kind": "rule", "name": "many-failed-deposits", "text": "5 or more failed deposits in 10 minutes", "weight": 0.5},
-    {"kind": "feature", "name": "failed_deposits_10m", "text": "failed_deposits_10m is above its typical range", "value": 7, "bound": 2, "weight": 0.34}
+    {"kind": "rule", "name": "many-failed-deposits", "text": "5 or more failed deposits in 10 minutes", "weight": 0.375},
+    {"kind": "feature", "name": "failed_deposits_10m", "text": "failed_deposits_10m is above its typical range", "value": 7, "bound": 2, "weight": 0.3125},
+    {"kind": "feature", "name": "deposits_1h", "text": "deposits_1h is above its typical range", "value": 9, "bound": 4, "weight": 0.3125}
   ]
 }
 ```
@@ -224,20 +231,22 @@ ID — функция полей сообщения: счётчика и слу�
   "action": "retention_offer",
   "rules": [],
   "reasons": [
-    {"kind": "feature", "name": "sessions_7d", "text": "sessions_7d is below its typical range", "value": 1, "bound": 4, "weight": 0.58},
-    {"kind": "feature", "name": "orders_30d", "text": "orders_30d is below its typical range", "value": 0, "bound": 1, "weight": 0.42}
+    {"kind": "feature", "name": "sessions_7d", "text": "sessions_7d is below its typical range", "value": 1, "bound": 4, "weight": 0.6},
+    {"kind": "feature", "name": "orders_30d", "text": "orders_30d is below its typical range", "value": 0, "bound": 1, "weight": 0.4}
   ],
   "models": [
     {"version": "v3", "algo": "gbdt", "role": "champion", "score": 0.83, "raw_score": 0.83}
   ],
   "features": {"avg_order_sum_90d": 18.4, "orders_30d": 0, "sessions_7d": 1},
   "rules_version": 3,
-  "schema": "c41d07aa92e35b68",
+  "schema_hash": "65ecaa62aba41cfc2ef91582773107234371bcd6f99b0b413616dca2f8a9e3dc",
   "case_id": "c-000903"
 }
 ```
 
-Формат `case_id`, версии модели и хэша схемы в примерах условный: их задают механизмы кейсов, реестра моделей и схемы признаков.
+Оба признака ниже типичной границы. Медиана `sessions_7d` в `feature_stats` чемпиона равна 7, медиана `orders_30d` — 3: отклонения — 2 и 1,5, силы причин — 1/2 и 1/3, веса — 0.6 и 0.4.
+
+Формат `case_id` и версии модели в примерах условный: их задают MEC-CASES и MEC-REGISTRY. Значения `schema_hash` вымышленные, длина настоящая.
 
 ## Значения по умолчанию
 
@@ -247,9 +256,10 @@ ID — функция полей сообщения: счётчика и слу�
 
 ## Граничные случаи
 
-- **Решение обхода.** События у него нет: `event_id` и `event_type` отсутствуют, `time` — время оценки, источник ID — пустая строка. Пайплайн, ключ и время уже различают такие решения.
-- **Ключ — связь.** У пайплайна с `key: links.<имя>` поле `key` несёт значение связи и не совпадает с `entity.id`.
+- **Решение обхода.** События у него нет: `event_id` и `event_type` отсутствуют, `time` — время потока, на которое обход пересчитал признаки, источник ID — пустая строка; `entity` собрана из ключа пайплайна (MEC-SWEEP). Пайплайн, ключ и время уже различают такие решения.
+- **Ключ — связь.** У пайплайна с `key: links.<имя>` поле `key` несёт значение связи: у решения по событию оно не совпадает с `entity.id`, у решения обхода совпадает (MEC-SWEEP).
 - **Модели ещё нет.** `models` — пустой массив, скор дают правила.
+- **Модель не дала скор.** Её элемент `models` несёт `error` вместо скоров; если это чемпион, решение вынесено только по правилам (MEC-SCORER).
 - **Нечисловое значение признака.** В `features` попадают только конечные числа: у JSON нет записи для NaN и бесконечности, признак без конечного значения в карте отсутствует.
 - **Повторная обработка после сбоя.** Сообщение, отправленное до сбоя, после повторной обработки события собирается заново с тем же `id`: потребитель видит повтор, а не второе решение.
 
