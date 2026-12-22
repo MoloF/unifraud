@@ -1,6 +1,6 @@
 ---
 id: MEC-CONFIG
-rev: 2
+rev: 3
 class: canon
 tier: 2
 title: "Конфигурация"
@@ -44,7 +44,7 @@ links:
 
 ### Строгий разбор
 
-Неизвестное поле на любом уровне — ошибка с именем поля и строкой: `listn: ":8080"` не запускается, а не молча слушает порт по умолчанию. Ошибка также — повтор ключа в одном объекте и значение не того типа.
+Неизвестное поле на любом уровне — ошибка с именем поля и строкой: `listn: ":8080"` не запускается, а не молча слушает порт по умолчанию. Ошибка также — повтор ключа в одном объекте и значение не того типа. Какие ключи известны, говорит перечень ключей ниже.
 
 ### Имена
 
@@ -72,17 +72,55 @@ links:
 
 **`server`.** Один HTTP-сервер на адресе `listen` отдаёт API, дашборд, HTTP-приём, пробы и метрики (MEC-API). `admin_token` — токен администратора; пустое значение включает открытый режим с предупреждением.
 
-**`storage`.** `path` — каталог данных. Его открывает один процесс: второй процесс на том же каталоге не стартует. `in_memory: true` держит всё в памяти и ничего не пишет на диск — для тестов и коротких демо; после остановки состояние пропадает. `fsync: true` значит, что каждый батч сброшен на диск до коммита offset во вход; при `false` состояние переживает падение процесса, но не отключение питания. `cache_entities` — сколько декодированных состояний сущностей держит кэш перед хранилищем. `decision_ttl` и `dlq_ttl` — сколько хранятся решения и записи DLQ. `memtable_mb` и `block_cache_mb` — память Badger: буфер записи и кэш блоков. Устройство хранилища — MEC-STORE.
+**`storage`.** `path` — каталог данных. Его открывает один процесс: второй процесс на том же каталоге не стартует. `in_memory: true` держит всё в памяти и ничего не пишет на диск — для тестов и коротких демо; после остановки состояние пропадает. `fsync: true` значит, что каждый батч сброшен на диск до коммита offset во вход; при `false` состояние переживает падение процесса, но не отключение питания. `cache_entities` — сколько декодированных состояний сущностей держит кэш перед хранилищем. `decision_ttl` и `dlq_ttl` — сколько хранятся решения и записи DLQ. `memtable_mb` и `block_cache_mb` — память Badger: буфер записи и кэш блоков. `gc_every` — период фоновой сборки мусора в файлах значений. Устройство хранилища — MEC-STORE.
 
 **`engine`.** `workers` — число воркеров внутри батча; `0` значит «по числу ядер, доступных процессу». `max_batch` — наибольшее число записей в батче. `linger` — сколько HTTP-приём копит запросы в один батч: на много запросов приходится одна фиксация. `watchdog` — срок без завершённой единицы работы, после которого срабатывает сторож цикла; `0` выключает сторожа. Цикл и сторож описывает MEC-BATCH-LOOP, норму сторожа — PRA-STABILITY-WATCHDOG.
 
 **`sources`.** Список источников Kafka: у каждого `name`, `type: kafka`, `brokers` и необязательные `group`, `topics`, `start`, `dlq_topic`, блоки `sasl` и `tls` (MEC-SOURCES). HTTP-приём встроен и в конфиге не описывается; его записи идут через те же маршруты, что записи Kafka.
 
-**`routes`.** Список маршрутов (MEC-ROUTES). Маршрут отбирает записи по `topics` (точное имя или glob) и условию `when`, при необходимости разворачивает массив (`foreach`) и описывает результат: `event` — поля конверта `id`, `time`, `type`, `entity`, `attrs`, `links` (MEC-ENVELOPE); `label` — `name`, `entity`, `value`, `reason`; или оба. В маппинге значение, которое начинается с `=`, — выражение, любое другое — литерал; `when` — всегда выражение (MEC-EXPRESSIONS).
+**`routes`.** Список маршрутов (MEC-ROUTES). Маршрут отбирает записи по источнику (`source`), по `topics` (точное имя или glob) и условию `when`, при необходимости разворачивает массив (`foreach`) и описывает результат: `event` — поля конверта `id`, `time`, `type`, `entity`, `attrs`, `links` (MEC-ENVELOPE); `label` — `name`, `entity`, `value`, `reason`, `time`; или оба. В маппинге значение, которое начинается с `=`, — выражение, любое другое — литерал; `when` — всегда выражение (MEC-EXPRESSIONS).
 
-**`pipelines`.** Список пайплайнов (MEC-PIPELINE). Пайплайн называет тип сущности (`entity_type`) и ключ состояния (`key`), отбирает события (`on`) и те из них, по которым выносит решение (`score_on`). Дальше идут блоки: признаки (`features`), правила (`rules`), модель и её обучение (`model`), имя лейбла-цели (`label`), политика (`policy`: режим, пороги, действие), что отдавать в выходы (`emit`) и обход молчащих сущностей (`sweep`). Каждый блок описан своим механизмом: окна — MEC-WINDOWS, агрегации — MEC-AGGREGATIONS, правила — MEC-RULES, политика — MEC-POLICY, остальное — в доменах конвейера (DOM-ENGINE), моделей (DOM-MODELS) и человека в контуре (DOM-REVIEW).
+**`pipelines`.** Список пайплайнов (MEC-PIPELINE). Пайплайн называет тип сущности (`entity_type`) и ключ состояния (`key`), отбирает события (`on` и условие `when`) и те из них, по которым выносит решение (`score_on`). Дальше идут блоки: признаки (`features`), лента событий и кольцо дедупликации в состоянии ключа (`history`, `dedup`), правила (`rules`), модель и её обучение (`model`), имя лейбла-цели (`label`), политика (`policy`: режим, пороги, действие), что отдавать в выходы (`emit`), обход молчащих сущностей (`sweep`) и поиск предложений (`suggestions`). Каждый блок описан своим механизмом: окна — MEC-WINDOWS, агрегации — MEC-AGGREGATIONS, правила — MEC-RULES, политика — MEC-POLICY, остальное — в доменах конвейера (DOM-ENGINE), моделей (DOM-MODELS) и человека в контуре (DOM-REVIEW).
 
-**`outputs`.** Список выходов: `name`, `type` (`kafka`, `webhook`, `file`, `stdout`), поля типа, фильтры `kinds` и `pipelines`, параметры релея (MEC-OUTPUTS, MEC-OUTBOX). Список может быть пустым.
+**`outputs`.** Список выходов: `name`, `type` (`kafka`, `webhook`, `file`, `stdout`), поля типа, фильтры `kinds` и `pipelines`, параметры релея `batch`, `retry` и `timeout` (MEC-OUTPUTS, MEC-OUTBOX). Список может быть пустым.
+
+### Перечень ключей
+
+Разбор строгий, поэтому перечень полон: ключ, которого в нём нет, конфиг не принимает. Смысл ключа, допустимые значения и значение по умолчанию задаёт механизм из последнего столбца; новый ключ сначала появляется там и в этой таблице, затем в коде.
+
+| Где | Ключи | Механизм |
+| --- | --- | --- |
+| `server` | `listen`, `admin_token` | MEC-API |
+| `storage` | `path`, `in_memory`, `fsync`, `decision_ttl`, `dlq_ttl`, `memtable_mb`, `block_cache_mb`, `gc_every` | MEC-STORE |
+| `storage` | `cache_entities` | MEC-ENTITY-STATE |
+| `engine` | `workers`, `max_batch`, `linger`, `watchdog` | MEC-BATCH-LOOP |
+| `sources[]` | `name`, `type`, `brokers`, `group`, `topics`, `start`, `dlq_topic`, `sasl`, `tls` | MEC-SOURCES |
+| Блоки `sasl` и `tls` источника и выхода Kafka | `sasl.mechanism`, `sasl.username`, `sasl.password`, `tls.enabled`, `tls.ca_file` | MEC-OUTPUTS |
+| `routes[]` | `name`, `source`, `topics`, `when`, `foreach`, `event`, `label` | MEC-ROUTES |
+| `routes[].event` | `id`, `time`, `type`, `entity.type`, `entity.id`, `attrs.<имя>`, `links.<имя>` | MEC-ROUTES |
+| `routes[].label` | `name`, `entity.type`, `entity.id`, `value`, `reason`, `time` | MEC-ROUTES |
+| `pipelines[]` | `name`, `on`, `when`, `score_on` | MEC-PIPELINE |
+| `pipelines[]` | `entity_type`, `key`, `history`, `dedup` | MEC-ENTITY-STATE |
+| `pipelines[].features[]` | `name`, `agg`, `expr`, `value`, `on`, `when`, `default`, `transform` | MEC-AGGREGATIONS |
+| `pipelines[].features[]` | `window`, `buckets` | MEC-WINDOWS |
+| `pipelines[].rules[]` | `name`, `when`, `level`, `score`, `action`, `reason`, `disabled` | MEC-RULES |
+| `pipelines[].model` | `algo` | MEC-TRAINING |
+| `pipelines[].model` | `auto_promote_first`, `max_challengers`, `max_archived` | MEC-REGISTRY |
+| `pipelines[].model` | `remote.timeout` | MEC-SCORER |
+| `pipelines[].model.train` | `every`, `min_samples`, `min_positives`, `holdout`, `top_k`, `seed` | MEC-TRAINING |
+| `pipelines[].model.train` | `reservoir`, `max_labeled` | MEC-SAMPLES |
+| `pipelines[].model.train` | `calibration_points` | MEC-SCORER |
+| `pipelines[].model.train` | `selfcheck_vectors` | MEC-BUNDLE |
+| `pipelines[].model.iforest` | `trees`, `sample` | MEC-ALGORITHMS |
+| `pipelines[].model.gbdt` | `trees`, `depth`, `learning_rate`, `min_leaf`, `lambda`, `subsample`, `colsample`, `bins`, `max_pos_weight`, `early_stop` | MEC-ALGORITHMS |
+| `pipelines[]` | `label` | MEC-LABELS |
+| `pipelines[].policy` | `mode`, `flag_at`, `act_at`, `action` | MEC-POLICY |
+| `pipelines[].policy` | `case_cooldown`, `max_open_cases` | MEC-CASES |
+| `pipelines[]` | `emit` | MEC-MESSAGES |
+| `pipelines[].sweep` | `every`, `idle_for`, `batch` | MEC-SWEEP |
+| `pipelines[].suggestions` | `min_precision`, `min_support`, `max_open`, `overload_window`, `overload_ratio`, `overload_min_open` | MEC-SUGGESTIONS |
+| `outputs[]` | `name`, `type`, `timeout`; ключи типа: `brokers`, `topic`, `sasl`, `tls` у `kafka`, `url`, `secret` у `webhook`, `path` у `file` | MEC-OUTPUTS |
+| `outputs[]` | `kinds`, `pipelines`, `batch`, `retry.min`, `retry.max`, `retry.jitter` | MEC-OUTBOX |
 
 ## Статическое и динамическое
 
@@ -115,7 +153,9 @@ API не правит то, что живёт в файле, а файл не х
 - имена: шаблон и уникальность;
 - значения: типы, перечисления (`type` источника и выхода, `mode`, `level`, `agg` и другие), длительности, диапазоны;
 - ссылки: имя пайплайна в `outputs[].pipelines`, имя признака в `f.<признак>`;
-- выражения: каждое выражение маршрутов, признаков и правил компилируется в своей области видимости, с проверкой имён и типов.
+- ключ пайплайна: `key: entity` требует `entity_type` (MEC-ENTITY-STATE);
+- служебные имена: признак не называется `label`, `time`, `key` или `schema_hash` — это колонки выгрузки выборки, и одноимённый признак слился бы с ними (MEC-SAMPLES);
+- выражения: каждое выражение маршрутов, пайплайнов, признаков и правил компилируется в своей области видимости, с проверкой имён и типов.
 
 Что именно считается ошибкой в разделе, перечисляет его механизм. Ошибки шага проверки выводятся все, по одной на строку, с путём к ключу. Ошибка подстановки или разбора останавливает проверку сразу: дальше проверять нечего. Код возврата — 0, если конфиг годен, и 2, если нет.
 
@@ -137,6 +177,7 @@ API не правит то, что живёт в файле, а файл не х
 | `storage.dlq_ttl` | 72h | Срок хранения записей DLQ |
 | `storage.memtable_mb` | 64 | Буфер записи Badger, МБ |
 | `storage.block_cache_mb` | 128 | Кэш блоков Badger, МБ |
+| `storage.gc_every` | 10m | Период сборки мусора в файлах значений; 0 — выключена |
 | `engine.workers` | 0 | Воркеров внутри батча; 0 — по числу ядер |
 | `engine.max_batch` | 2000 | Записей в батче, не больше |
 | `engine.linger` | 5ms | Сколько HTTP-приём копит запросы в один батч |
