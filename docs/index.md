@@ -13,6 +13,7 @@ Reading protocol (§9): this index, then at most three documents. Needing a thir
 ## Canon
 
 - [CLAUDE.md](../CLAUDE.md) Unifraud — универсальный движок скоринга потока событий ·  · tier 0
+- [docs/spec/unifraud.md](spec/unifraud.md) Unifraud ·  · tier 2
 
 ## Decisions
 
