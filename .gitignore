@@ -1,0 +1,21 @@
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Engine data and reports of local runs
+/data/
+/reports/
+
+# Configs for real event pipes: names and contracts of other projects stay out
+# of this repository
+/local/
+
+# Local configuration and secrets: only .env.example is tracked
+.env
+.env.*
+!.env.example
+
+.DS_Store

@@ -1,0 +1,156 @@
+# SpecEngine schema of the project: where the spec lives, which IDs it uses and
+# which checks hold it. Read by `spec check`, `spec bundle` and the SpecEngine
+# plugin. The layout is described in CLAUDE.md and docs/spec/unifraud.md.
+
+[project]
+slug     = "unifraud"
+name     = "Unifraud"
+language = "ru"
+# Goes verbatim into a task package; at most 64 bytes.
+profile  = "Go: franz-go, Badger, expr-lang; tests: go test -race"
+
+[paths]
+# The corpus: Tier 0 and the docs root. README.md at the repository root is the
+# English entry point, outside the corpus. docs/research is the pre-spec
+# research archive: kept for reading, not part of the spec.
+roots      = ["CLAUDE.md", "docs"]
+tier0      = "CLAUDE.md"
+tier1_name = "README.md"
+index      = "docs/index.md"
+records    = "docs/records"
+features   = "docs/features"
+spec       = "docs/spec"
+exclude    = ["**/_template.md", "docs/research/**"]
+
+[ids]
+# The tree: the project DOM-UNIFRAUD -> a domain -> a mechanism.
+DOM  = { kind = "domain",    shape = "name" }
+MEC  = { kind = "mechanism", shape = "name" }
+# A department's norms: docs/spec/practices/<trade>/<topic>.md.
+PRA  = { kind = "practice",  shape = "name" }
+# Architecture decision records: docs/adr.
+ADR  = { kind = "decision",  width = 4 }
+# The owner's answers to queue items (approval writes the record).
+DEC  = { kind = "decision",  width = 4 }
+# A stage of the plan: a feature document that is also a roadmap item.
+RM   = { kind = "plan-item", width = 4 }
+# Criteria are numbered inside their stage: `### ... {#AC-NN done=true|false}`.
+AC   = { kind = "criterion", width = 2, scope = "feature" }
+
+[decision_records]
+prefix   = "DEC"
+dir      = "docs/records/DEC"
+template = "docs/records/DEC/_template.md"
+
+# The plan: the stages that make the engine work end to end, then what follows.
+[roadmap]
+prefix     = "RM"
+dir        = "docs/features"
+releases   = ["mvp", "next"]
+mvp_cut    = "mvp"
+priorities = ["must", "should", "could"]
+unit       = "hours"
+
+[[generators]]
+command = "spec export index"
+writes  = ["docs/index.md"]
+index   = true
+
+[budgets]
+# Russian text takes two bytes a letter, so the caps are above SpecEngine's
+# defaults; calibrated once, at adoption.
+tier0_bytes    = 12288
+tier1_bytes    = 12288
+index_bytes    = 18432
+decision_bytes = 8192
+canon_bytes    = 32768
+
+[check]
+mode = "enforce"
+
+# Cards `C-NNNN`: the board. A person accepts a card; no agent tool does.
+[[card.flow]]
+name        = "engineering"
+title       = "Разработка"
+disciplines = ["engineering"]
+columns     = ["backlog", "sent-back", "ready", "in-progress", "in-review", "verify", "done"]
+titles      = { backlog = "Очередь", sent-back = "Возвращено", ready = "Готово к работе", in-progress = "В работе", in-review = "Ревью", verify = "Проверка владельцем", done = "Влито" }
+accept      = { from = "verify", to = "done" }
+return      = "sent-back"
+
+# Ideas beyond the plan are recorded here and are not built.
+[[card.flow]]
+name        = "ideas"
+title       = "Идеи вне плана"
+disciplines = ["product"]
+columns     = ["idea", "sent-back", "considered", "planned"]
+titles      = { idea = "Идея", sent-back = "Отклонено", considered = "Рассмотрено", planned = "В плане" }
+accept      = { from = "considered", to = "planned" }
+return      = "sent-back"
+
+[[workspace]]
+name     = "owner"
+title    = "Владелец"
+sections = ["inbox", "tasks", "roadmap", "board", "flow", "tree", "graph", "health", "questions"]
+landing  = "overview"
+logins   = ["molof"]
+
+[[workspace]]
+name     = "engineering"
+title    = "Разработка"
+sections = ["board", "tasks", "inbox", "tree", "graph", "health", "roadmap", "questions"]
+landing  = "board"
+flows    = ["engineering", "ideas"]
+module   = "mechanisms"
+
+[[module]]
+name  = "mechanisms"
+title = "Механизмы"
+kinds = ["domain", "mechanism"]
+
+[[module]]
+name  = "practices"
+title = "Нормы"
+kinds = ["practice"]
+
+[[module]]
+name  = "plan"
+title = "Этапы"
+kinds = ["plan-item"]
+
+[[module]]
+name  = "decisions"
+title = "Решения"
+kinds = ["decision"]
+
+# Zones: the plugin's gate asks `spec gate` before each write of an agent.
+# `observe` lets every write through and records one that no claimed task covers.
+# An agent changes canon by a proposal, never by a write.
+[zones]
+code  = ["cmd/**", "internal/**", "configs/**", "examples/**", "deploy/**", "testdata/**",
+         ".github/**", "Makefile", "Dockerfile", "docker-compose.yml", ".dockerignore",
+         "go.mod", "go.sum", "README.md", ".env.example", ".gitignore"]
+canon = ["docs/spec/**", "docs/records/**", "docs/adr/**", "docs/features/**", "CLAUDE.md"]
+# Department practices are a zone of their own, so that a rule can leave them out.
+practices = ["docs/spec/practices/**"]
+
+# Auto mode, on while the base of the project is built: the hub applies the
+# owner's covered proposals raised over its MCP at once, and one key press of the
+# owner (`spec auto start`) starts a pack of tasks that the rule approves and
+# lands in the branch `auto`. Pushing and merging `auto` stay with the owner.
+# Once the base is built this table is removed and every item is approved by
+# hand again.
+[auto]
+mode        = "both"
+zones       = ["code", "canon"]
+branch      = "auto"
+max_tasks   = 20
+max_applies = 200
+
+[gate]
+mode  = "observe"
+zones = ["code", "canon"]
+
+[team.molof]
+role  = "owner"
+email = "23613867+MoloF@users.noreply.github.com"

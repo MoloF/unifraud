@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как работает Isolation Forest</title>
+<meta name="claude:search" content="Интерактивный разбор Isolation Forest на синтетических данных игроков. Случайные разрезы изолируют точку, лес деревьев превращает длину пути в скор аномальности, а порог и лейблы дают точность и полноту. Тёмно-синяя страница с точечными диаграммами, тепловой картой и ползунками. Учебная песочница по детекции аномалий, или ML-плейграунд.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--bg2:#0d2f52;--bg3:#071b30;--ink:#f4f8fc;--mute:#a9bed3;--sky:#8fd3ff;--pink:#ff5c8a;--reg:#349ee6;--fr:#f5507f;--vip:#c98f00;--line:rgba(143,211,255,.25)}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.b2{background:var(--bg2)}.b3{background:var(--bg3)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:300;font-size:clamp(32px,5.2vw,52px);line-height:1.05;margin:0 0 12px}
+h2{font-weight:300;font-size:clamp(28px,3.6vw,40px);line-height:1.08;margin:0 0 10px}
+h3{font-size:17px;font-weight:600;margin:20px 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lead{color:var(--mute);font-size:17px}
+.note{color:var(--mute);font-size:13px}
+.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:clamp(18px,3vw,44px);align-items:start;margin-top:18px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}
+svg.ch{display:block;width:100%;touch-action:manipulation;cursor:crosshair}
+.gl{stroke:rgba(143,211,255,.12)}
+.tk,.at{fill:var(--mute);font-size:13px}
+.lb{fill:var(--ink);font-size:14px;font-weight:600}
+.m{stroke:var(--bg);stroke-width:1.5}
+.reg{fill:var(--reg)}.fr{fill:var(--fr)}.vip{fill:var(--vip)}
+.dim{opacity:.22}
+.cut{stroke:var(--sky);stroke-width:1.5;opacity:.75}
+.cut.new{stroke:var(--pink);stroke-width:2.5;opacity:1}
+.ring{fill:none;stroke:#fff;stroke-width:2}
+.flag{fill:none;stroke:#fff;stroke-width:1.5;opacity:.9}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button{font:inherit;font-size:16px;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:#12395f;color:var(--ink);cursor:pointer}
+button:hover{background:#184a7a}
+button.on{background:var(--sky);color:#0a2540;border-color:var(--sky)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+label{display:block;font-size:15px;color:var(--mute);margin-top:14px}
+label b{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;height:44px;accent-color:var(--pink);margin:0}
+.big{display:block;font-size:clamp(44px,6vw,64px);font-weight:300;line-height:1}
+.pink{color:var(--pink)}.sky{color:var(--sky)}
+.stat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+.stat span:last-child{font-size:14px;color:var(--mute)}
+.bars{display:grid;gap:10px;margin:10px 0}
+.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 3.4em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:14px;border-radius:0 4px 4px 0;background:var(--sky)}
+.bar i.p{background:var(--pink)}.bar i.y{background:var(--vip)}.bar i.b{background:var(--reg)}
+.bar em{font-style:normal;text-align:end;font-variant-numeric:tabular-nums}
+pre{overflow:auto;max-height:340px;background:#04121f;border:1px solid var(--line);border-radius:10px;padding:14px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe6f7;margin:10px 0}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin-top:18px}
+.steps div{border-top:2px solid var(--sky);padding-top:10px}
+.steps b{display:block;font-size:17px;margin-bottom:4px}
+.steps span{color:var(--mute);font-size:15px}
+#tip{position:fixed;pointer-events:none;background:#04121f;border:1px solid var(--line);padding:8px 10px;border-radius:8px;font-size:14px;line-height:1.4;display:none;z-index:5;max-width:260px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>Как Isolation Forest находит аномалии</h1>
+<p class="lead">Режем данные случайными разрезами и считаем, сколько разрезов нужно, чтобы отрезать одного игрока от всех остальных. Странного игрока отрезать легко, обычного, в толпе, — трудно. Это число и есть весь алгоритм.</p>
+<div class="grid">
+<figure>
+<svg id="svgA" class="ch" role="img" aria-label="Точечная диаграмма игроков: депозиты за час по горизонтали, средняя ставка по вертикали, со случайными разрезами вокруг выбранного игрока"></svg>
+<figcaption class="note">Данные синтетические: 300 придуманных игроков и два признака. Шкала ставок корневая, чтобы толпа не сливалась в полосу. Нажмите на любую точку, чтобы выбрать игрока.</figcaption>
+</figure>
+<aside>
+<div class="row" id="presets">
+<button type="button" id="pf" data-g="fr">Фродер</button>
+<button type="button" id="pr" data-g="reg">Обычный</button>
+<button type="button" id="pv" data-g="vip">VIP</button>
+</div>
+<span class="big"><span id="cnt">0</span> <span class="note" style="font-size:17px">разрезов</span></span>
+<p id="stA" class="lead" style="margin-top:6px"></p>
+<div class="row">
+<button type="button" id="step">Следующий разрез</button>
+<button type="button" id="run">До изоляции</button>
+<button type="button" id="again">Другое дерево</button>
+</div>
+<h3>Сколько разрезов нужно в среднем, по 100 деревьям</h3>
+<div class="bars" id="avgBars"></div>
+<p class="note">Одно дерево — это лотерея. Лес из сотни деревьев усредняет удачу, и длина пути становится устойчивой характеристикой игрока.</p>
+</aside>
+</div>
+</div>
+</header>
+
+<section class="band b2">
+<div class="wrap">
+<h2>Лес даёт скор, а лейблы показывают, верен ли он</h2>
+<p class="lead">Розовая заливка — то, что модель считает аномальным. Форма точки — правда из лейблов (◆ фрод, ■ VIP, ● обычный игрок), которую модель при обучении не видела. Только сравнив одно с другим, можно сказать, работает ли модель.</p>
+<div class="grid">
+<figure>
+<svg id="svgB" class="ch" role="img" aria-label="Тепловая карта скора аномальности с игроками и отмеченными флагами"></svg>
+<figcaption class="note">Белое кольцо — игрок попал в флаг. Наведите на точку, чтобы увидеть её скор.</figcaption>
+</figure>
+<aside>
+<label for="q">Флагать верхние <b id="qv">5</b>% по скору</label>
+<input type="range" id="q" min="1" max="20" step="0.5" value="5">
+<label for="nt">Деревьев в лесу: <b id="ntv">100</b></label>
+<input type="range" id="nt" min="1" max="200" step="1" value="100">
+<div class="row"><button type="button" id="reseed">Обучить заново</button></div>
+<div class="stat">
+<div><span class="big pink" id="prec">–</span><span>точность (precision): какая доля флагов — настоящий фрод</span></div>
+<div><span class="big sky" id="rec">–</span><span>полнота (recall): какая доля всего фрода поймана</span></div>
+</div>
+<div class="bars" id="cm"></div>
+<p class="note" id="thr"></p>
+</aside>
+</div>
+</div>
+</section>
+
+<section class="band b3">
+<div class="wrap">
+<h2>Что такое «веса» у Isolation Forest</h2>
+<p class="lead">У IF нет весов в привычном смысле: модель — это сами деревья. Каждый узел хранит признак <code>f</code> и порог <code>t</code>, а лист — сколько точек до него дошло (<code>s</code>). Такой файл может обучить Python, Go или Rust, а применить — любой из них.</p>
+<div class="steps" id="facts"></div>
+<div class="row" style="margin-top:16px"><button type="button" id="copy">Скопировать дерево №1 (JSON)</button><span class="note" id="copied" style="align-self:center"></span></div>
+<pre id="json"></pre>
+<p class="note">Показаны первые три уровня первого дерева текущего леса. Кнопка копирует дерево целиком.</p>
+</div>
+</section>
+
+<div id="tip" role="status"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const nf=(v,d=1)=>v.toLocaleString('ru-RU',{maximumFractionDigits:d,minimumFractionDigits:d});
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+// --- синтетические игроки ---
+const R=mulberry32(11);
+const gs=()=>{let u=0;while(!u)u=R();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*R())};
+const P=[];
+const add=(x,y,k,n)=>P.push({x:Math.min(11.8,Math.max(0.1,x)),y:Math.min(495,Math.max(2,y)),k,n});
+for(let i=0;i<170;i++)add(1.4+0.7*gs(),28+11*gs(),'reg','Обычный игрок');
+for(let i=0;i<110;i++)add(4+1.0*gs(),70+18*gs(),'reg','Активный игрок');
+for(let i=0;i<9;i++)add(8.6+2.2*R(),5+11*R(),'fr','Фрод: card testing (много мелких депозитов)');
+for(let i=0;i<4;i++)add(3.4+0.5*gs(),58+8*gs(),'fr','Фрод: бонус-абуз, похож на обычного игрока');
+for(let i=0;i<7;i++)add(1.2+1.8*R(),320+160*R(),'vip','VIP-хайроллер (не фрод)');
+const NF=P.filter(p=>p.k==='fr').length;
+
+// --- Isolation Forest ---
+const PSI=128,HMAX=Math.ceil(Math.log2(PSI)),TREES=200;
+const cn=n=>n<=1?0:n===2?1:2*(Math.log(n-1)+0.5772156649)-2*(n-1)/n;
+function tree(pts,d,rnd){
+  if(d>=HMAX||pts.length<=1)return{s:pts.length};
+  const f=rnd()<.5?'x':'y';let mn=Infinity,mx=-Infinity;
+  for(const p of pts){if(p[f]<mn)mn=p[f];if(p[f]>mx)mx=p[f]}
+  if(mn===mx)return{s:pts.length};
+  const t=Math.round((mn+rnd()*(mx-mn))*100)/100;
+  return{f,t,l:tree(pts.filter(p=>p[f]<t),d+1,rnd),r:tree(pts.filter(p=>p[f]>=t),d+1,rnd)};
+}
+function plen(n,p){let d=0;while(n.f){d++;n=p[n.f]<n.t?n.l:n.r}return d+cn(n.s)}
+function sample(a,k,rnd){const c=a.slice();for(let i=0;i<k;i++){const j=i+Math.floor(rnd()*(c.length-i));[c[i],c[j]]=[c[j],c[i]]}return c.slice(0,k)}
+let F=[],seed=1,NT=100,Q=5,scores=[],heat=[],thr=0;
+function build(){const rnd=mulberry32(seed*7919+3);F=[];for(let i=0;i<TREES;i++)F.push(tree(sample(P,PSI,rnd),0,rnd))}
+const avgLen=(p,nt)=>{let s=0;for(let i=0;i<nt;i++)s+=plen(F[i],p);return s/nt};
+const score=(p,nt)=>2**(-avgLen(p,nt)/cn(PSI));
+
+// --- оси ---
+const M={l:50,r:14,t:16,b:44},GX=48,GY=30;
+function dims(svg){const w=Math.max(280,svg.clientWidth||600);const h=Math.max(260,Math.min(560,Math.round(w*.74)));svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.setAttribute('height',h);
+  return{w,h,X:v=>M.l+v/12*(w-M.l-M.r),Y:v=>h-M.b-Math.sqrt(v/500)*(h-M.t-M.b)}}
+function axes(s){let o='';
+  for(let v=0;v<=12;v+=2)o+=`<line class="gl" x1="${s.X(v)}" x2="${s.X(v)}" y1="${s.Y(0)}" y2="${s.Y(500)}"/><text class="tk" x="${s.X(v)}" y="${s.Y(0)+18}" text-anchor="middle">${v}</text>`;
+  for(const v of [0,10,50,100,200,300,500])o+=`<line class="gl" x1="${s.X(0)}" x2="${s.X(12)}" y1="${s.Y(v)}" y2="${s.Y(v)}"/><text class="tk" x="${s.X(0)-8}" y="${s.Y(v)+4}" text-anchor="end">${v}</text>`;
+  o+=`<text class="at" x="${s.X(12)}" y="${s.h-6}" text-anchor="end">депозитов за час →</text><text class="at" x="${s.X(0)+8}" y="${s.Y(500)+16}">↑ средняя ставка, €</text>`;
+  return o}
+function labels(s){return [['обычные игроки',3.2,210],['card testing',9.7,45],['VIP-хайроллеры',3.5,420]].map(([t,x,y])=>`<text class="lb" x="${s.X(x)}" y="${s.Y(y)}" text-anchor="${x>9?'middle':'start'}">${t}</text>`).join('')}
+function mark(p,s,c=''){const x=s.X(p.x),y=s.Y(p.y);
+  if(p.k==='reg')return`<circle class="m reg ${c}" cx="${x}" cy="${y}" r="4"/>`;
+  if(p.k==='fr')return`<path class="m fr ${c}" d="M${x} ${y-6.5}L${x+6.5} ${y}L${x} ${y+6.5}L${x-6.5} ${y}Z"/>`;
+  return`<rect class="m vip ${c}" x="${x-5}" y="${y-5}" width="10" height="10" rx="1.5"/>`}
+
+// --- блок A: одно дерево, шаг за шагом ---
+const A={sel:0,cuts:[],rect:null,pts:[],rnd:null};let sA=null,timer=0,salt=1;
+function startA(i){clearInterval(timer);A.sel=i;A.cuts=[];A.rect={x0:0,x1:12,y0:0,y1:500};A.pts=P.map((_,j)=>j);A.rnd=mulberry32(i*131+salt++*977);
+  for(const b of document.querySelectorAll('#presets button'))b.classList.toggle('on',b.dataset.g===P[i].k&&b.dataset.i==String(i));drawA();infoA()}
+function stepA(){if(A.pts.length<=1)return false;const p=P[A.sel];const fs=A.rnd()<.5?['x','y']:['y','x'];
+  for(const f of fs){let mn=Infinity,mx=-Infinity;for(const j of A.pts){const v=P[j][f];if(v<mn)mn=v;if(v>mx)mx=v}
+    if(mn===mx)continue;const t=mn+A.rnd()*(mx-mn);A.cuts.push({f,t,r:{...A.rect}});
+    if(p[f]<t)A.rect[f+'1']=t;else A.rect[f+'0']=t;
+    A.pts=A.pts.filter(j=>(P[j][f]<t)===(p[f]<t));return true}
+  return false}
+function drawA(){const svg=$('svgA');sA=dims(svg);const s=sA,r=A.rect;
+  const out=`M${s.X(0)} ${s.Y(0)}H${s.X(12)}V${s.Y(500)}H${s.X(0)}Z`,inn=`M${s.X(r.x0)} ${s.Y(r.y0)}H${s.X(r.x1)}V${s.Y(r.y1)}H${s.X(r.x0)}Z`;
+  const keep=new Set(A.pts);
+  let o=axes(s)+`<path d="${out}${inn}" fill="#020c17" fill-opacity=".55" fill-rule="evenodd"/>`;
+  o+=A.cuts.map((c,i)=>{const cl=i===A.cuts.length-1?'cut new':'cut';
+    return c.f==='x'?`<line class="${cl}" x1="${s.X(c.t)}" x2="${s.X(c.t)}" y1="${s.Y(c.r.y0)}" y2="${s.Y(c.r.y1)}"/>`:`<line class="${cl}" x1="${s.X(c.r.x0)}" x2="${s.X(c.r.x1)}" y1="${s.Y(c.t)}" y2="${s.Y(c.t)}"/>`}).join('');
+  o+=P.map((p,j)=>mark(p,s,keep.has(j)?'':'dim')).join('')+labels(s);
+  const p=P[A.sel];o+=`<circle class="ring" cx="${s.X(p.x)}" cy="${s.Y(p.y)}" r="11"/>`;
+  svg.innerHTML=o}
+function infoA(){const n=A.cuts.length,left=A.pts.length,p=P[A.sel];$('cnt').textContent=n;
+  const al=avgLen(p,100),sc=2**(-al/cn(PSI));
+  const w=n%10===1&&n%100!==11?'разрез':n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?'разреза':'разрезов';
+  $('stA').textContent=(left<=1?`Игрок изолирован за ${n} ${w}. `:`В области осталось игроков: ${left}. `)+`${p.n}. В среднем по 100 деревьям нужно ${nf(al)} разреза, скор ${nf(sc,2)}.`}
+function runA(){clearInterval(timer);if(RM){while(stepA());drawA();infoA();return}
+  timer=setInterval(()=>{const more=stepA();drawA();infoA();if(!more||A.pts.length<=1)clearInterval(timer)},380)}
+function rep(k){const g=P.map((p,i)=>[p,i]).filter(([p])=>p.k===k&&(k!=='fr'||p.n.includes('card')));
+  const cx=g.reduce((a,[p])=>a+p.x,0)/g.length,cy=g.reduce((a,[p])=>a+p.y,0)/g.length;
+  return g.sort((a,b)=>((a[0].x-cx)/12)**2+((a[0].y-cy)/500)**2-(((b[0].x-cx)/12)**2+((b[0].y-cy)/500)**2))[0][1]}
+const REP={fr:rep('fr'),reg:rep('reg'),vip:rep('vip')};
+for(const b of document.querySelectorAll('#presets button')){b.dataset.i=REP[b.dataset.g];b.addEventListener('click',()=>startA(+b.dataset.i))}
+function avgBars(){const groups=[['card testing','p',p=>p.k==='fr'&&p.n.includes('card')],['VIP-хайроллеры','y',p=>p.k==='vip'],['фрод, похожий на норму','p',p=>p.k==='fr'&&!p.n.includes('card')],['обычные игроки','b',p=>p.k==='reg']];
+  const v=groups.map(([t,c,fn])=>{const g=P.filter(fn);return[t,c,g.reduce((a,p)=>a+avgLen(p,100),0)/g.length]});
+  const mx=Math.max(...v.map(x=>x[2]));
+  $('avgBars').innerHTML=v.map(([t,c,x])=>`<div class="bar"><span>${t}</span><i class="${c}" style="width:${x/mx*100}%"></i><em>${nf(x)}</em></div>`).join('')}
+$('step').addEventListener('click',()=>{clearInterval(timer);stepA();drawA();infoA()});
+$('run').addEventListener('click',runA);
+$('again').addEventListener('click',()=>startA(A.sel));
+
+// --- блок B: лес, порог, метрики ---
+let sB=null;
+function computeScores(){scores=P.map(p=>score(p,NT));heat=[];
+  for(let gy=0;gy<GY;gy++)for(let gx=0;gx<GX;gx++)heat.push(score({x:(gx+.5)/GX*12,y:500*((gy+.5)/GY)**2},NT))}
+function computeThr(){const s=scores.slice().sort((a,b)=>b-a);const k=Math.max(1,Math.round(Q/100*P.length));thr=s[k-1]}
+function drawB(){const svg=$('svgB');sB=dims(svg);const s=sB;
+  const lo=Math.min(...heat),hi=Math.max(...heat);const cw=(s.X(12)-s.X(0))/GX,chh=(s.Y(0)-s.Y(500))/GY;
+  let o=heat.map((v,i)=>{const gx=i%GX,gy=Math.floor(i/GX),n=(v-lo)/(hi-lo||1),a=v>=thr?.2+.32*n:.12*n;
+    return`<rect x="${s.X(0)+gx*cw}" y="${s.Y(0)-(gy+1)*chh}" width="${cw+.6}" height="${chh+.6}" fill="#ff5c8a" fill-opacity="${a.toFixed(3)}"/>`}).join('');
+  o+=axes(s)+P.map(p=>mark(p,s)).join('');
+  o+=P.map((p,i)=>scores[i]>=thr?`<circle class="flag" cx="${s.X(p.x)}" cy="${s.Y(p.y)}" r="10"/>`:'').join('')+labels(s);
+  svg.innerHTML=o}
+function metrics(){let tp=0,fpV=0,fpR=0,fn=0;P.forEach((p,i)=>{const f=scores[i]>=thr;if(p.k==='fr'){f?tp++:fn++}else if(f){p.k==='vip'?fpV++:fpR++}});
+  const fp=fpV+fpR,pr=tp+fp?tp/(tp+fp):0,rc=tp/NF;
+  $('prec').textContent=Math.round(pr*100)+'%';$('rec').textContent=Math.round(rc*100)+'%';
+  const mx=Math.max(NF,tp+fp);
+  const rows=[['Поймано фрода','p',tp,`${tp} из ${NF}`],['Ложные флаги: VIP','y',fpV,fpV],['Ложные флаги: обычные','b',fpR,fpR],['Пропущено фрода','',fn,fn]];
+  $('cm').innerHTML=rows.map(([t,c,v,l])=>`<div class="bar"><span>${t}</span><i class="${c}" style="width:${v/mx*100}%"></i><em>${l}</em></div>`).join('');
+  let fnB=0,fnC=0;P.forEach((p,i)=>{if(p.k==='fr'&&scores[i]<thr)p.n.includes('card')?fnC++:fnB++});
+  const t=[`Порог скора: ${nf(thr,3)}.`];
+  if(fpV)t.push('VIP аномальны, но не мошенники: IF помечает их первыми.');
+  if(fpR)t.push('Низкий порог захватывает обычных игроков с краёв толпы.');
+  if(fnB)t.push(`Пропущено бонус-абузеров: ${fnB}. Они выглядят как обычные игроки, и IF их не видит.`);
+  if(fnC)t.push(`Пропущено card testing: ${fnC}. Плотная группа фродеров маскирует сама себя.`);
+  $('thr').textContent=t.join(' ')}
+function updB(full){if(full)computeScores();computeThr();drawB();metrics()}
+$('q').addEventListener('input',e=>{Q=+e.target.value;$('qv').textContent=nf(Q,Q%1?1:0);updB(false)});
+$('nt').addEventListener('input',e=>{NT=+e.target.value;$('ntv').textContent=NT;updB(true)});
+$('reseed').addEventListener('click',()=>{seed++;build();updB(true);avgBars();infoA();facts()});
+
+// --- блок C: модель как файл ---
+let full='';
+function trunc(n,d,ind){if(!n.f)return`{"s":${n.s}}`;if(d>=3)return'{…}';const i2=ind+'  ';
+  return`{"f":"${n.f}","t":${n.t},\n${i2}"l":${trunc(n.l,d+1,i2)},\n${i2}"r":${trunc(n.r,d+1,i2)}}`}
+function count(n){return n.f?1+count(n.l)+count(n.r):1}
+function facts(){full=JSON.stringify(F[0]);$('json').textContent=trunc(F[0],0,'');
+  const kb=JSON.stringify(F.slice(0,100)).length/1024;
+  const items=[['Обучение',`Для каждого из 100 деревьев берём ${PSI} случайных игроков и режем их случайными разрезами до глубины ${HMAX}. Без лейблов и без подбора: только случайность.`],
+    ['Модель',`В первом дереве ${count(F[0])} узлов. Все 100 деревьев в JSON весят около ${nf(kb,0)} КБ. Это и есть файл, который передают между тренером и движком.`],
+    ['Применение',`Игрок проходит по каждому дереву сравнениями «признак < порог». Средняя глубина листа превращается в скор: 2^(−путь / ${nf(cn(PSI),2)}).`]];
+  $('facts').innerHTML=items.map(([t,x])=>`<div><b>${t}</b><span>${x}</span></div>`).join('')}
+$('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(full);$('copied').textContent='Скопировано'}catch(e){$('copied').textContent='Браузер не дал скопировать'}});
+
+// --- подсказка ---
+const tip=$('tip');
+function hover(svg,get){svg.addEventListener('pointermove',e=>{const s=get();if(!s)return;const b=svg.getBoundingClientRect(),k=s.w/b.width,mx=(e.clientX-b.left)*k,my=(e.clientY-b.top)*k;
+  let bi=-1,bd=18*k;P.forEach((p,i)=>{const d=Math.hypot(s.X(p.x)-mx,s.Y(p.y)-my);if(d<bd){bd=d;bi=i}});
+  if(bi<0){tip.style.display='none';return}const p=P[bi],al=avgLen(p,NT);
+  tip.textContent='';const add=t=>{const d=document.createElement('div');d.textContent=t;tip.appendChild(d)};
+  add(p.n);add(`Депозитов за час: ${nf(p.x)}`);add(`Средняя ставка: €${Math.round(p.y)}`);add(`Средний путь: ${nf(al)} · скор ${nf(2**(-al/cn(PSI)),3)}`);
+  tip.style.display='block';const tw=tip.offsetWidth;tip.style.left=Math.min(innerWidth-tw-8,e.clientX+14)+'px';tip.style.top=(e.clientY+14)+'px'});
+  svg.addEventListener('pointerleave',()=>tip.style.display='none')}
+hover($('svgA'),()=>sA);hover($('svgB'),()=>sB);
+$('svgA').addEventListener('click',e=>{const s=sA,svg=$('svgA'),b=svg.getBoundingClientRect(),k=s.w/b.width,mx=(e.clientX-b.left)*k,my=(e.clientY-b.top)*k;
+  let bi=-1,bd=22*k;P.forEach((p,i)=>{const d=Math.hypot(s.X(p.x)-mx,s.Y(p.y)-my);if(d<bd){bd=d;bi=i}});if(bi>=0)startA(bi)});
+
+// --- старт ---
+build();computeScores();computeThr();avgBars();facts();startA(REP.fr);
+for(let i=0;i<2;i++)stepA();drawA();infoA();drawB();metrics();
+let lastW=[0,0];
+const ro=new ResizeObserver(()=>{const a=$('svgA').clientWidth,b=$('svgB').clientWidth;if(a!==lastW[0]){lastW[0]=a;drawA()}if(b!==lastW[1]){lastW[1]=b;drawB()}});
+ro.observe($('svgA'));ro.observe($('svgB'));
+}
+</script>
+</body>
+</html>
