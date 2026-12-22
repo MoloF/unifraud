@@ -1,0 +1,155 @@
+# Every key of the config occurs here at least once, with a value that
+# differs from its default.
+server:
+  listen: ":9090"
+  admin_token: "${TEST_ADMIN_TOKEN:-}"
+
+storage:
+  path: ./state
+  in_memory: true
+  fsync: false
+  decision_ttl: 48h
+  dlq_ttl: 7d
+  memtable_mb: 32
+  block_cache_mb: 96
+  gc_every: 5m
+  cache_entities: 1000
+
+engine:
+  workers: 2
+  max_batch: 500
+  linger: 2ms
+  watchdog: 30s
+
+sources:
+  - name: main
+    type: kafka
+    brokers: [broker-1:9092, broker-2:9092]
+    group: scoring
+    topics: [orders.created, "users.*"]
+    start: latest
+    dlq_topic: scoring.dlq
+    sasl: {mechanism: scram-sha-512, username: scoring, password: "${TEST_KAFKA_PASSWORD:-}"}
+    tls: {enabled: true, ca_file: /etc/unifraud/ca.pem}
+
+routes:
+  - name: orders
+    source: main
+    topics: [orders.created]
+    when: body.kind == "created"
+    foreach: body.items
+    event:
+      id: =headers["x-event-id"]
+      time: =body.created_at
+      type: orders.created
+      entity: {type: user, id: =body.user_id}
+      attrs:
+        amount: =num(item.amount)
+        channel: web
+      links:
+        device: =hash(body.device_id)
+    label:
+      name: marked
+      entity: {type: user, id: =body.user_id}
+      value: 1
+      reason: =body.reason
+      time: =body.marked_at
+
+pipelines:
+  - name: user-orders
+    entity_type: user
+    key: links.device
+    on: ["orders.*"]
+    when: e.amount > 0
+    score_on: [orders.created]
+    history: 10
+    dedup: 32
+    features:
+      - name: orders_1h
+        agg: count
+        on: [orders.created]
+        when: e.amount > 0
+        window: 1h
+        buckets: 60
+        default: -1
+        transform: log1p
+      - name: amount_sum_24h
+        agg: sum
+        value: e.amount
+        window: 24h
+      - name: amount_per_order
+        expr: div(f.amount_sum_24h, f.orders_1h)
+    rules:
+      - name: many-orders
+        when: f.orders_1h >= 10 && score > 0.5
+        level: act
+        score: 0.9
+        action: hold
+        reason: "10 or more orders in an hour"
+        disabled: true
+    model:
+      algo: gbdt
+      auto_promote_first: false
+      max_challengers: 3
+      max_archived: 5
+      remote: {timeout: 50ms}
+      train:
+        every: 2h
+        min_samples: 500
+        min_positives: 10
+        holdout: 0.25
+        top_k: 50
+        seed: 7
+        reservoir: 10000
+        max_labeled: 20000
+        calibration_points: 501
+        selfcheck_vectors: 4
+      iforest: {trees: 50, sample: 128}
+      gbdt:
+        trees: 150
+        depth: 3
+        learning_rate: 0.05
+        min_leaf: 10
+        lambda: 2
+        subsample: 0.7
+        colsample: 0.9
+        bins: 32
+        max_pos_weight: 25
+        early_stop: 15
+    label: marked
+    policy:
+      mode: shadow
+      flag_at: 0.9
+      act_at: 0.95
+      action: hold
+      case_cooldown: 12h
+      max_open_cases: 100
+    emit: all
+    sweep: {every: 1h, idle_for: 7d, batch: 1000}
+    suggestions:
+      min_precision: 0.9
+      min_support: 10
+      max_open: 3
+      overload_window: 6h
+      overload_ratio: 3
+      overload_min_open: 50
+
+outputs:
+  - name: results
+    type: kafka
+    brokers: [broker-1:9092]
+    topic: scoring.results
+    sasl: {mechanism: plain, username: scoring, password: "${TEST_KAFKA_PASSWORD:-}"}
+    tls: {enabled: true, ca_file: /etc/unifraud/ca.pem}
+    kinds: [verdict, case]
+    pipelines: [user-orders]
+    timeout: 3s
+    batch: 50
+    retry: {min: 2s, max: 1m, jitter: 0.1}
+  - name: hook
+    type: webhook
+    url: https://hooks.example/scoring
+    secret: "${TEST_WEBHOOK_SECRET:-}"
+  - name: audit
+    type: file
+    path: /var/lib/unifraud/out/decisions.jsonl
