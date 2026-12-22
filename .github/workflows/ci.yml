@@ -1,0 +1,53 @@
+name: ci
+
+# Every push and every pull request runs the checks of the repository: the
+# Go code and the spec. A failed step fails the run; no step is allowed to
+# fail.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race ./...
+
+      # The spec program is not built here: a pinned version is downloaded
+      # from its release and checked against the release's SHA256SUMS before
+      # it is unpacked and run. A new version comes by a commit that changes
+      # SPEC_VERSION.
+      - name: install spec
+        env:
+          SPEC_VERSION: "0.53.1"
+          SPEC_TARGET: x86_64-unknown-linux-musl
+        run: |
+          set -euo pipefail
+          archive="spec-v${SPEC_VERSION}-${SPEC_TARGET}.tar.gz"
+          release="https://github.com/MoloF/specengine-platform/releases/download/v${SPEC_VERSION}"
+          cd "$(mktemp -d)"
+          curl --fail --silent --show-error --location --remote-name "${release}/${archive}"
+          curl --fail --silent --show-error --location --remote-name "${release}/SHA256SUMS"
+          # The archive is checked by its own line of SHA256SUMS. A missing
+          # line or a sum that does not match stops the step here.
+          grep " ${archive}\$" SHA256SUMS | sha256sum --check --strict -
+          tar -xzf "${archive}" spec
+          install -D -m 0755 spec "${HOME}/.local/bin/spec"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          "${HOME}/.local/bin/spec" --version
+
+      - name: spec check
+        run: spec check
