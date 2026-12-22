@@ -1,0 +1,57 @@
+# A minimal valid config of a made-up event pipe: one Kafka source, a route
+# that makes events, a route that makes labels, one pipeline with two
+# features and a rule, one output. Every key that is not here has its
+# default.
+#
+# Check it:  unifraud validate -c examples/minimal.yaml
+#
+# The values that differ between installations come from the environment;
+# each variable has a default, so the file is valid as it is.
+
+server:
+  listen: ":8080"
+  admin_token: "${UNIFRAUD_ADMIN_TOKEN:-}"
+
+sources:
+  - name: main
+    type: kafka
+    brokers: ["${UNIFRAUD_KAFKA_BROKERS:-localhost:9092}"]
+
+routes:
+  # A record of the topic orders.created becomes an event about a user.
+  - name: orders
+    topics: [orders.created]
+    event:
+      id: =headers["x-event-id"]
+      time: =body.created_at
+      type: orders.created
+      entity: {type: user, id: =body.user_id}
+      attrs: {amount: =num(body.amount)}
+      links: {device: =hash(body.device_id)}
+  # A record of the topic users.marked becomes a label of a user: the truth
+  # that comes from outside.
+  - name: marks
+    topics: [users.marked]
+    label:
+      name: marked
+      entity: {type: user, id: =body.user_id}
+      value: 1
+      reason: =body.reason
+
+pipelines:
+  - name: user-orders
+    entity_type: user
+    key: entity
+    on: ["orders.*"]
+    features:
+      - {name: orders_1h, agg: count, on: [orders.created], window: 1h}
+      - {name: amount_sum_24h, agg: sum, value: e.amount, on: [orders.created], window: 24h, transform: log1p}
+    rules:
+      - {name: many-orders, when: "f.orders_1h >= 10", level: flag}
+    label: marked
+
+outputs:
+  - name: results
+    type: kafka
+    brokers: ["${UNIFRAUD_KAFKA_BROKERS:-localhost:9092}"]
+    topic: unifraud.results
