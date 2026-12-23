@@ -267,7 +267,7 @@ func TestCheckBoundaries_repository(t *testing.T) {
 		graph[pkg.ImportPath] = pkg
 	}
 	// The graph must hold the project itself, or the check checks nothing.
-	for _, name := range []string{"cmd/unifraud", "internal/event", "internal/exprx", "internal/config"} {
+	for _, name := range []string{"cmd/unifraud", "internal/event", "internal/exprx", "internal/config", "internal/store", "internal/feature", "internal/state"} {
 		if _, ok := graph[project(name)]; !ok {
 			t.Errorf("the graph of go list has no package %s", name)
 		}

@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -30,16 +29,12 @@ var (
 	sourceTypes    = []string{"kafka"}
 	sourceStarts   = []string{"earliest", "latest"}
 	saslMechanisms = []string{"plain", "scram-sha-256", "scram-sha-512"}
-	aggregations   = []string{
-		"count", "sum", "avg", "min", "max", "stddev", "distinct", "entropy",
-		"interval_mean", aggIntervalCV, "last", "value", "since_last", "age",
-	}
-	transforms  = []string{"log1p"}
-	ruleLevels  = ruleLevelNames()
-	algorithms  = []string{"auto", "iforest", "gbdt", "remote", "none"}
-	modes       = modeNames()
-	emits       = []string{"flagged", "all"}
-	outputTypes = []string{"kafka", "webhook", "file", "stdout"}
+	transforms     = []string{TransformLog1p}
+	ruleLevels     = ruleLevelNames()
+	algorithms     = []string{"auto", "iforest", "gbdt", "remote", "none"}
+	modes          = modeNames()
+	emits          = []string{"flagged", "all"}
+	outputTypes    = []string{"kafka", "webhook", "file", "stdout"}
 )
 
 // ruleLevelNames are the levels a rule may ask of a decision: every level but
@@ -70,10 +65,19 @@ const builtinSourceName = "http"
 // merge with one of them.
 var reservedFeatureNames = []string{"label", "time", "key", "schema_hash"}
 
+// The limits the codec of the state of an entity checks a stored value
+// against, whatever the config of the day sets.
+const (
+	// MaxHistory and MaxDedup are the most a pipeline sets for history and
+	// dedup.
+	MaxHistory = 500
+	MaxDedup   = 1024
+	// MaxFeatures is the most features a pipeline may have.
+	MaxFeatures = 256
+)
+
 // The limits of single keys.
 const (
-	maxHistory = 500
-	maxDedup   = 1024
 	minBuckets = 1
 	maxBuckets = 240
 	minWindow  = time.Second
@@ -90,6 +94,9 @@ const (
 type validator struct {
 	doc      *document
 	problems []Problem
+	// unread holds the keys whose values the parse could not read. The file
+	// sets them, and their problems are reported already.
+	unread map[string]bool
 
 	// expressions and fields hold what the compilation of every expression
 	// and of every text of a field of a mapping gave, so that each is
@@ -97,30 +104,38 @@ type validator struct {
 	// does a file written by a program; compiled once, an expression costs
 	// what its text costs in the file, and the time of the step follows the
 	// size of the file. The compiled programs are not kept: the step needs
-	// only to know whether an expression compiles.
-	expressions map[expression]error
+	// only to know whether an expression compiles and which features it
+	// reads.
+	expressions map[expression]expressionOutcome
 	fields      map[string]fieldOutcome
-	// featureLists gives a number to every list of feature names a pipeline
-	// has: pipelines with the same features share it.
-	featureLists map[string]int
 }
 
 func newValidator(doc *document) *validator {
+	unread := make(map[string]bool, len(doc.unread))
+	for _, problem := range doc.unread {
+		unread[problem.Key] = true
+	}
 	return &validator{
-		doc:          doc,
-		expressions:  make(map[expression]error),
-		fields:       make(map[string]fieldOutcome),
-		featureLists: make(map[string]int),
+		doc:         doc,
+		unread:      unread,
+		expressions: make(map[expression]expressionOutcome),
+		fields:      make(map[string]fieldOutcome),
 	}
 }
 
 // expression is an expression of the file by all its compilation depends on.
+// The features of a pipeline are not a part of it: what an expression reads
+// through f is compared with them at every place it stands in.
 type expression struct {
 	source string
 	scope  exprx.Scope
-	// features is the number of the list of features the expression may
-	// read, 0 in a scope without features.
-	features int
+}
+
+// expressionOutcome is what the compilation of an expression gave: the
+// features it reads, or the error.
+type expressionOutcome struct {
+	features exprx.FeatureReads
+	err      error
 }
 
 // fieldOutcome is what a field of a mapping gave: its literal, or the error
@@ -131,24 +146,19 @@ type fieldOutcome struct {
 	err       error
 }
 
-// knownFeatures are the names an expression may read through f and the
-// number of their list. The zero value is for a scope without features.
-type knownFeatures struct {
-	names []string
-	list  int
-}
-
 // validate is the fourth step, the common rules of the check: the pattern
 // and the uniqueness of names, the keys every item must have, the closed
-// sets of values, the limits of single keys, the references by name and the
-// compilation of every expression in its scope.
+// sets of values, the limits of single keys, the references by name, the
+// compilation of every expression in its scope and the definitions of
+// features.
 //
-// A rule that ties several keys together belongs to the mechanism of its
-// section and is not here.
+// The rules that tie together the keys of a route, a policy or an output
+// belong to the mechanisms of those sections and are not here.
 func validate(doc *document) []Problem {
 	v := newValidator(doc)
 	v.problems = append(v.problems, doc.unread...)
 	c := &doc.config
+	v.storage(&c.Storage)
 	v.sources(c.Sources)
 	v.routes(c.Routes)
 	v.pipelines(c.Pipelines)
@@ -158,6 +168,14 @@ func validate(doc *document) []Problem {
 
 func (v *validator) add(key string, reason string) {
 	v.problems = append(v.problems, Problem{Key: key, Reason: reason})
+}
+
+// storage checks the numbers that have to be there for the storage to open and
+// for the cache to hold a state.
+func (v *validator) storage(storage *Storage) {
+	v.positive("storage.memtable_mb", storage.MemtableMB)
+	v.positive("storage.block_cache_mb", storage.BlockCacheMB)
+	v.positive("storage.cache_entities", storage.CacheEntities)
 }
 
 func (v *validator) sources(sources []Source) {
@@ -193,8 +211,8 @@ func (v *validator) routes(routes []Route) {
 		if len(route.Topics) == 0 {
 			v.add(at+".topics", "is required: a list of topics")
 		}
-		v.expression(at+".when", route.When, exprx.ScopeRecord, knownFeatures{})
-		v.expression(at+".foreach", route.Foreach, exprx.ScopeRecord, knownFeatures{})
+		v.expression(at+".when", route.When, exprx.ScopeRecord, nil)
+		v.expression(at+".foreach", route.Foreach, exprx.ScopeRecord, nil)
 		if route.Event != nil {
 			v.eventMapping(at+".event", route.Event)
 		}
@@ -283,17 +301,13 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 		at := fmt.Sprintf("pipelines[%d]", i)
 		v.name(at, pipeline.Name, namePattern, namePatternText, names)
 		v.pipelineKey(at, pipeline)
-		v.within(at+".history", pipeline.History, 0, maxHistory)
-		v.within(at+".dedup", pipeline.Dedup, 0, maxDedup)
-		v.expression(at+".when", pipeline.When, exprx.ScopeEvent, knownFeatures{})
+		v.within(at+".history", pipeline.History, 0, MaxHistory)
+		v.within(at+".dedup", pipeline.Dedup, 0, MaxDedup)
+		v.expression(at+".when", pipeline.When, exprx.ScopeEvent, nil)
 
-		names := make([]string, 0, len(pipeline.Features))
-		for _, feature := range pipeline.Features {
-			names = append(names, feature.Name)
-		}
-		known := v.knownFeatures(names)
-		v.features(at+".features", pipeline.Features, known)
-		v.rules(at+".rules", pipeline.Rules, known)
+		places := featurePlaces(pipeline.Features)
+		v.features(at+".features", pipeline.Features, places)
+		v.rules(at+".rules", pipeline.Rules, places)
 
 		v.oneOf(at+".model.algo", pipeline.Model.Algo, algorithms)
 		v.oneOf(at+".policy.mode", string(pipeline.Policy.Mode), modes)
@@ -316,26 +330,24 @@ func (v *validator) pipelineKey(at string, pipeline *Pipeline) {
 	}
 }
 
-// knownFeatures numbers a list of feature names. The names are quoted in the
-// key of the list, so that two different lists never share a number: a name
-// the file gives may hold any character.
-func (v *validator) knownFeatures(names []string) knownFeatures {
-	var key strings.Builder
-	for _, name := range names {
-		key.WriteString(strconv.Quote(name))
+// featurePlaces maps the name of every feature of a pipeline to its place in
+// the list. Of two features with one name the first counts: the second is a
+// problem of its own.
+func featurePlaces(features []Feature) map[string]int {
+	places := make(map[string]int, len(features))
+	for i := range features {
+		if _, taken := places[features[i].Name]; !taken {
+			places[features[i].Name] = i
+		}
 	}
-	list, ok := v.featureLists[key.String()]
-	if !ok {
-		list = len(v.featureLists) + 1
-		v.featureLists[key.String()] = list
-	}
-	return knownFeatures{names: names, list: list}
+	return places
 }
 
-// features checks the features of a pipeline. known are the names an expr
-// may read through f: at this step, the names of all the features of the
-// pipeline.
-func (v *validator) features(at string, features []Feature, known knownFeatures) {
+// features checks the features of a pipeline.
+func (v *validator) features(at string, features []Feature, places map[string]int) {
+	if len(features) > MaxFeatures {
+		v.add(at, fmt.Sprintf("a pipeline has at most %d features, here are %d", MaxFeatures, len(features)))
+	}
 	names := make(map[string]string)
 	for i := range features {
 		feature := &features[i]
@@ -346,42 +358,123 @@ func (v *validator) features(at string, features []Feature, known knownFeatures)
 				v.add(item+".name", fmt.Sprintf("%q is a column of the export of samples and cannot name a feature", reserved))
 			}
 		}
-		if v.doc.set[item+".agg"] {
-			v.oneOf(item+".agg", feature.Agg, aggregations)
-		}
 		if v.doc.set[item+".transform"] {
 			v.oneOf(item+".transform", feature.Transform, transforms)
 		}
-		v.window(item+".window", feature.Window)
-		if v.doc.set[item+".buckets"] {
-			v.within(item+".buckets", feature.Buckets, minBuckets, maxBuckets)
+		switch hasAgg, hasExpr := v.doc.set[item+".agg"], v.doc.set[item+".expr"]; {
+		case hasAgg && hasExpr:
+			v.add(item+".expr", "a feature has either agg or expr, not both")
+		case hasAgg:
+			v.aggregated(item, feature)
+		case hasExpr:
+			v.derived(item, feature, i, places)
+		default:
+			v.add(item+".agg", "is required: a feature has either agg or expr")
 		}
-		v.expression(item+".when", feature.When, exprx.ScopeEvent, knownFeatures{})
-		v.expression(item+".value", feature.Value, exprx.ScopeEvent, knownFeatures{})
-		v.expression(item+".expr", feature.Expr, exprx.ScopeDerived, known)
 	}
 }
 
-func (v *validator) window(key string, window Window) {
-	if !v.doc.set[key] || window.All {
+// aggregated checks a feature with an aggregation: it has the keys its
+// aggregation needs and no others.
+func (v *validator) aggregated(item string, feature *Feature) {
+	v.expression(item+".when", feature.When, exprx.ScopeEvent, nil)
+	aggregation, known := LookupAggregation(feature.Agg)
+	if !known {
+		v.oneOf(item+".agg", feature.Agg, aggregationNames())
 		return
 	}
-	switch {
-	case window.Length < minWindow || window.Length > maxWindow:
-		v.add(key, `out of range: expected from 1s to 366d, or "all"`)
-	case window.Length%time.Second != 0:
-		v.add(key, "expected a whole number of seconds")
+	if v.needed(item+".value", aggregation.NeedsValue, feature.Agg) {
+		v.expression(item+".value", feature.Value, exprx.ScopeEvent, nil)
+	}
+	if v.needed(item+".window", aggregation.NeedsWindow, feature.Agg) {
+		v.window(item, feature)
+	} else if !aggregation.NeedsWindow && v.doc.set[item+".buckets"] {
+		v.add(item+".buckets", fmt.Sprintf("agg %s does not take it", feature.Agg))
 	}
 }
 
-func (v *validator) rules(at string, rules []Rule, known knownFeatures) {
+// needed checks that a key is set exactly when the aggregation needs it, and
+// tells whether there is a value to look at.
+func (v *validator) needed(key string, needs bool, agg string) bool {
+	switch set := v.doc.set[key]; {
+	case v.unread[key]:
+	case needs && !set:
+		v.add(key, "is required for agg "+agg)
+	case !needs && set:
+		v.add(key, fmt.Sprintf("agg %s does not take it", agg))
+	default:
+		return needs
+	}
+	return false
+}
+
+// derived checks a derived feature: it has no selection of events and no
+// window, and its expression reads only the features above it.
+func (v *validator) derived(item string, feature *Feature, place int, places map[string]int) {
+	for _, name := range []string{"value", "on", "when", "window", "buckets"} {
+		if v.doc.set[item+"."+name] {
+			v.add(item+"."+name, "a derived feature does not take it")
+		}
+	}
+	v.expression(item+".expr", feature.Expr, exprx.ScopeDerived, func(name string) string {
+		read, known := places[name]
+		switch {
+		case !known:
+			return exprx.UnknownFeature(name)
+		case read == place:
+			return fmt.Sprintf("feature %s reads itself", name)
+		case read > place:
+			return fmt.Sprintf("feature %s stands below in the list: a derived feature reads only the features above it", name)
+		}
+		return ""
+	})
+}
+
+// window checks the window and the buckets of a feature whose aggregation
+// needs a window.
+func (v *validator) window(item string, feature *Feature) {
+	window, hasBuckets := feature.Window, v.doc.set[item+".buckets"]
+	if window.All {
+		if hasBuckets {
+			v.add(item+".buckets", `a window "all" has one bucket and does not take it`)
+		}
+		return
+	}
+	valid := true
+	switch {
+	case window.Length < minWindow || window.Length > maxWindow:
+		v.add(item+".window", `out of range: expected from 1s to 366d, or "all"`)
+		valid = false
+	case window.Length%time.Second != 0:
+		v.add(item+".window", "expected a whole number of seconds")
+		valid = false
+	}
+	if !hasBuckets {
+		return
+	}
+	if feature.Buckets < minBuckets || feature.Buckets > maxBuckets {
+		v.within(item+".buckets", feature.Buckets, minBuckets, maxBuckets)
+		return
+	}
+	if seconds := int64(window.Length / time.Second); valid && seconds%int64(feature.Buckets) != 0 {
+		v.add(item+".buckets", fmt.Sprintf("the window of %d seconds does not divide into %d buckets of whole seconds", seconds, feature.Buckets))
+	}
+}
+
+func (v *validator) rules(at string, rules []Rule, places map[string]int) {
 	names := make(map[string]string)
+	unknown := func(name string) string {
+		if _, known := places[name]; known {
+			return ""
+		}
+		return exprx.UnknownFeature(name)
+	}
 	for i := range rules {
 		rule := &rules[i]
 		item := fmt.Sprintf("%s[%d]", at, i)
 		v.name(item, rule.Name, namePattern, namePatternText, names)
 		if v.doc.set[item+".when"] {
-			v.expression(item+".when", rule.When, exprx.ScopeRule, known)
+			v.expression(item+".when", rule.When, exprx.ScopeRule, unknown)
 		} else {
 			v.add(item+".when", "is required")
 		}
@@ -452,18 +545,34 @@ func (v *validator) within(key string, value int, lowest int, highest int) {
 	}
 }
 
+func (v *validator) positive(key string, value int) {
+	if value < 1 {
+		v.add(key, "out of range: expected 1 or more")
+	}
+}
+
 // expression compiles an expression the file sets. An expression the file
 // leaves out is not a problem here: where it is required, the caller says
-// so.
-func (v *validator) expression(key string, source string, scope exprx.Scope, known knownFeatures) {
+// so. feature gives the problem of reading a feature through f at this place;
+// it is nil in a scope without features.
+func (v *validator) expression(key string, source string, scope exprx.Scope, feature func(name string) string) {
 	if !v.doc.set[key] {
 		return
 	}
-	compiled := expression{source: source, scope: scope, features: known.list}
-	err, seen := v.expressions[compiled]
+	compiled := expression{source: source, scope: scope}
+	outcome, seen := v.expressions[compiled]
 	if !seen {
-		_, err = exprx.Compile(source, scope, known.names)
-		v.expressions[compiled] = err
+		program, err := exprx.CompileUnbound(source, scope)
+		if err != nil {
+			outcome.err = err
+		} else {
+			outcome.features = program.Features()
+		}
+		v.expressions[compiled] = outcome
+	}
+	err := outcome.err
+	if err == nil && feature != nil {
+		err = outcome.features.Check(feature)
 	}
 	if err != nil {
 		v.add(key, err.Error())

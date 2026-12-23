@@ -175,8 +175,8 @@ func checkExample(t *testing.T, source string, scope Scope, features []string, v
 // sameValue compares a result with an expected value. Numbers are compared by
 // value: the tables of the spec do not tell an integer from a float.
 func sameValue(got any, want any) bool {
-	gotNumber, gotIsNumber := toFloat(got)
-	wantNumber, wantIsNumber := toFloat(want)
+	gotNumber, gotIsNumber := ToFloat(got)
+	wantNumber, wantIsNumber := ToFloat(want)
 	if gotIsNumber || wantIsNumber {
 		return gotIsNumber && wantIsNumber && gotNumber == wantNumber
 	}

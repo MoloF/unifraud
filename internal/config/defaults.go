@@ -42,7 +42,6 @@ const (
 
 	// A key without data must not look like a script: a random stream
 	// gives interval_cv a value near 1.
-	aggIntervalCV            = "interval_cv"
 	defaultFeatureIntervalCV = 1.0
 
 	defaultRuleLevel = event.LevelFlag
@@ -151,7 +150,7 @@ func applyPipelineDefaults(doc *document, pipeline *Pipeline, at string) {
 
 	for i := range pipeline.Features {
 		feature := &pipeline.Features[i]
-		if feature.Agg == aggIntervalCV {
+		if feature.Agg == AggIntervalCV {
 			byDefault(doc, fmt.Sprintf("%s.features[%d].default", at, i), &feature.Default, defaultFeatureIntervalCV)
 		}
 	}
