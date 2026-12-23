@@ -1,6 +1,6 @@
 ---
 id: MEC-CASES
-rev: 3
+rev: 4
 class: canon
 tier: 2
 title: "Кейсы и вердикты"
@@ -50,7 +50,7 @@ links:
 
 ```json
 {
-  "case_id": "c-019cebab87c0-3a843cb459cc68f742604e11f3522ca0",
+  "case_id": "c-019cebab87c0-71542ad64863b1a070bac175e844134d",
   "pipeline": "payments",
   "key": "a-10482",
   "entity": {"type": "account", "id": "a-10482"},
