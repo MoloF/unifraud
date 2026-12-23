@@ -45,7 +45,7 @@ func num(args ...any) (any, error) {
 	case string:
 		return parseDecimal(v)
 	}
-	if _, ok := toFloat(args[0]); ok {
+	if _, ok := ToFloat(args[0]); ok {
 		return args[0], nil
 	}
 	return nil, fmt.Errorf("num: a value of type %T is not a number", args[0])
@@ -127,21 +127,24 @@ func str(args ...any) (any, error) {
 	if args[0] == nil {
 		return nil, nil
 	}
-	s, ok := scalarText(args[0])
+	s, ok := ScalarText(args[0])
 	if !ok {
 		return nil, fmt.Errorf("str: a value of type %T has no string form", args[0])
 	}
 	return s, nil
 }
 
-// scalarText is the string form of a scalar; lists and objects have none.
-func scalarText(value any) (string, bool) {
+// ScalarText returns the string form of a scalar, the one str() gives, and
+// false for nil, a list and an object, which have none.
+func ScalarText(value any) (string, bool) {
 	switch v := value.(type) {
 	case string:
 		return v, true
 	case bool:
 		return strconv.FormatBool(v), true
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case int, int8, int16, int32, uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%d", v), true
 	case float32:
 		return strconv.FormatFloat(float64(v), 'f', -1, 32), true
@@ -183,7 +186,7 @@ func hash(args ...any) (any, error) {
 	if args[0] == nil {
 		return nil, nil
 	}
-	s, ok := scalarText(args[0])
+	s, ok := ScalarText(args[0])
 	if !ok {
 		return nil, fmt.Errorf("hash: a value of type %T has no string form", args[0])
 	}
@@ -196,11 +199,11 @@ func hash(args ...any) (any, error) {
 
 // div returns a / b, and 0 when b is zero.
 func div(args ...any) (any, error) {
-	a, ok := toFloat(args[0])
+	a, ok := ToFloat(args[0])
 	if !ok {
 		return nil, fmt.Errorf("div: a value of type %T is not a number", args[0])
 	}
-	b, ok := toFloat(args[1])
+	b, ok := ToFloat(args[1])
 	if !ok {
 		return nil, fmt.Errorf("div: a value of type %T is not a number", args[1])
 	}
@@ -212,7 +215,7 @@ func div(args ...any) (any, error) {
 
 // log1p returns sign(x) * ln(1 + |x|).
 func log1p(args ...any) (any, error) {
-	x, ok := toFloat(args[0])
+	x, ok := ToFloat(args[0])
 	if !ok {
 		return nil, fmt.Errorf("log1p: a value of type %T is not a number", args[0])
 	}
@@ -221,15 +224,16 @@ func log1p(args ...any) (any, error) {
 
 // sqrt returns the square root; of a negative number it is NaN.
 func sqrt(args ...any) (any, error) {
-	x, ok := toFloat(args[0])
+	x, ok := ToFloat(args[0])
 	if !ok {
 		return nil, fmt.Errorf("sqrt: a value of type %T is not a number", args[0])
 	}
 	return math.Sqrt(x), nil
 }
 
-// toFloat reads a number of any Go kind as float64.
-func toFloat(value any) (float64, bool) {
+// ToFloat reads a number of any Go kind as float64, and gives false for a
+// value that is not a number: a string is not read as one.
+func ToFloat(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
 		return v, true

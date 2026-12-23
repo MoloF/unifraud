@@ -18,8 +18,15 @@ import (
 // Program is a compiled expression. It keeps no state between evaluations
 // and is safe for concurrent use.
 type Program struct {
-	scope   Scope
-	program *vm.Program
+	scope    Scope
+	program  *vm.Program
+	features FeatureReads
+}
+
+// Features returns the features the expression reads through f. An expression
+// of a scope without features reads none.
+func (p *Program) Features() FeatureReads {
+	return p.features
 }
 
 // CompileError is an expression that does not compile, with the place of the
@@ -37,14 +44,42 @@ func (e *CompileError) Error() string {
 	return fmt.Sprintf("%s (%d:%d)", e.Reason, e.Line, e.Column)
 }
 
-// Compile compiles an expression in a scope. One leading "=" is dropped: it
-// marks an expression in a mapping and changes nothing elsewhere. The places
-// of errors count from the first character after it.
+// Compile compiles an expression in a scope and checks the features it reads.
 //
 // features are the names an expression of ScopeDerived or ScopeRule may read
-// as f.<name>; a read of any other name does not compile, and neither does
-// any other use of f. The fields of a record and of an event are not checked:
-// the data is arbitrary.
+// as f.<name>; a read of any other name does not compile.
+func Compile(source string, scope Scope, features []string) (*Program, error) {
+	program, err := CompileUnbound(source, scope)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(features))
+	for _, name := range features {
+		known[name] = true
+	}
+	err = program.features.Check(func(name string) string {
+		if known[name] {
+			return ""
+		}
+		return UnknownFeature(name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return program, nil
+}
+
+// CompileUnbound compiles an expression in a scope and leaves the names of the
+// features it reads to the caller, who checks them with Features. A text that
+// stands in many places of a config is so compiled once, whatever features
+// the pipeline of each place has.
+//
+// One leading "=" is dropped: it marks an expression in a mapping and changes
+// nothing elsewhere. The places of errors count from the first character after
+// it.
+//
+// f is read as f.<name> only, and any other use of it does not compile. The
+// fields of a record and of an event are not checked: the data is arbitrary.
 //
 // A name that is not a variable of the scope does not compile, wherever it
 // stands in the expression, and that holds for the name of a function too: a
@@ -56,7 +91,7 @@ func (e *CompileError) Error() string {
 // once more and drops the error of that pass, and its last pass takes a call
 // whose type is known by then for checked: it does not look under the call,
 // so an error in the arguments of div or of a method would be lost.
-func Compile(source string, scope Scope, features []string) (*Program, error) {
+func CompileUnbound(source string, scope Scope) (*Program, error) {
 	text := strings.TrimPrefix(source, "=")
 	if strings.TrimSpace(text) == "" {
 		return nil, &CompileError{Line: 1, Column: 1, Reason: "empty expression"}
@@ -88,8 +123,9 @@ func Compile(source string, scope Scope, features []string) (*Program, error) {
 	if err := checkFunctionNames(text, tree); err != nil {
 		return nil, err
 	}
+	var features FeatureReads
 	if scope.hasFeatures() {
-		if err := checkFeatures(text, tree, features); err != nil {
+		if features, err = featureReads(text, tree); err != nil {
 			return nil, err
 		}
 	}
@@ -108,7 +144,7 @@ func Compile(source string, scope Scope, features []string) (*Program, error) {
 	if err != nil {
 		return nil, compileError(text, err)
 	}
-	return &Program{scope: scope, program: program}, nil
+	return &Program{scope: scope, program: program, features: features}, nil
 }
 
 // compileError turns an error of expr-lang into a CompileError. Its own text
@@ -230,79 +266,6 @@ func (c *functionCheck) problem() error {
 		}
 		line, column := position(c.text, name.Location().From)
 		return &CompileError{Line: line, Column: column, Reason: fmt.Sprintf("%s is a function, not a variable: a function can only be called", name.Value)}
-	}
-	return nil
-}
-
-// featuresVariable is the name of the variable that holds the features of a
-// pipeline.
-const featuresVariable = "f"
-
-// featureCheck finds the reads of f that are not a read of one feature of the
-// pipeline by its name. expr-lang cannot do it: to its type check f is a map,
-// and a map has any key.
-type featureCheck struct {
-	text  string
-	known map[string]bool
-	// reads are the places where the expression names f, in the order of
-	// the text.
-	reads []*ast.IdentifierNode
-	// names gives the name of the feature for a read written as f.<name> or
-	// f["name"].
-	names map[*ast.IdentifierNode]string
-}
-
-// checkFeatures returns the problem of the first f of the expression that
-// does not read a feature of the pipeline, or nil. features are the names of
-// the features of the pipeline.
-func checkFeatures(text string, tree *parser.Tree, features []string) error {
-	check := &featureCheck{
-		text:  text,
-		known: make(map[string]bool, len(features)),
-		names: make(map[*ast.IdentifierNode]string),
-	}
-	for _, name := range features {
-		check.known[name] = true
-	}
-	ast.Walk(&tree.Node, check)
-	return check.problem()
-}
-
-// Visit notes every f of the expression and every read of a feature from an
-// f by a constant name. Which of the two the walk meets first does not
-// matter: problem compares them when the walk is over.
-func (c *featureCheck) Visit(node *ast.Node) {
-	switch n := (*node).(type) {
-	case *ast.IdentifierNode:
-		if n.Value == featuresVariable {
-			c.reads = append(c.reads, n)
-		}
-	case *ast.MemberNode:
-		owner, ok := n.Node.(*ast.IdentifierNode)
-		if !ok || owner.Value != featuresVariable {
-			return
-		}
-		if name, ok := n.Property.(*ast.StringNode); ok {
-			c.names[owner] = name.Value
-		}
-	}
-}
-
-// problem returns the first f of the expression that does not read a feature
-// of the pipeline, or nil. Any use of f but f.<name> and f["name"] with a
-// constant name is one: handed to a function, put under another name or read
-// by a computed name, f would give a feature the list cannot be checked for,
-// and a name that is not in the map would read as 0.
-func (c *featureCheck) problem() error {
-	for _, read := range c.reads {
-		line, column := position(c.text, read.Location().From)
-		name, named := c.names[read]
-		switch {
-		case !named:
-			return &CompileError{Line: line, Column: column, Reason: "a feature is read by a constant name: f.<name>"}
-		case !c.known[name]:
-			return &CompileError{Line: line, Column: column, Reason: fmt.Sprintf("unknown feature %s", name)}
-		}
 	}
 	return nil
 }

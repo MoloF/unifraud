@@ -188,3 +188,30 @@ func TestCompile_argumentCount(t *testing.T) {
 		}
 	}
 }
+
+// ScalarText gives the text str() gives.
+func TestScalarText(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any
+		want  string
+		ok    bool
+	}{
+		{"string", "a", "a", true},
+		{"empty string", "", "", true},
+		{"whole number", int64(1042), "1042", true},
+		{"whole float", 1042.0, "1042", true},
+		{"fraction", 129.9, "129.9", true},
+		{"boolean", true, "true", true},
+		{"nil", nil, "", false},
+		{"list", []any{1}, "", false},
+		{"object", map[string]any{}, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, ok := ScalarText(tc.value); got != tc.want || ok != tc.ok {
+				t.Errorf("ScalarText = %q, %v; want %q, %v", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}

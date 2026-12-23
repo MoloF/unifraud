@@ -357,3 +357,84 @@ outputs:
 		})
 	}
 }
+
+// Every mistake in the definition of a feature, a window, a key or the rings
+// of a pipeline stops validate with the code 2 and the path to the key: it
+// names the pipeline and the feature by their places.
+func TestRunValidate_definitionsOfFeatures(t *testing.T) {
+	// good is a sound feature before the one with the mistake.
+	const good = "      - {name: orders_1h, agg: count, window: 1h}\n"
+	feature := func(keys string) string {
+		return "pipelines:\n  - name: user-orders\n    entity_type: user\n    features:\n" + good + "      - {" + keys + "}\n"
+	}
+	pipeline := func(keys string) string {
+		return "pipelines:\n  - {name: user-orders, " + keys + "}\n"
+	}
+	const at = "pipelines[0].features[1]."
+	cases := []struct {
+		name string
+		text string
+		key  string
+	}{
+		// Windows.
+		{"window below the range", feature("name: a, agg: count, window: 500ms"), at + "window"},
+		{"window above the range", feature("name: a, agg: count, window: 367d"), at + "window"},
+		{"window with a part of a second", feature("name: a, agg: count, window: 1500ms"), at + "window"},
+		{"buckets below the range", feature("name: a, agg: count, window: 1h, buckets: 0"), at + "buckets"},
+		{"buckets above the range", feature("name: a, agg: count, window: 1h, buckets: 241"), at + "buckets"},
+		{"buckets that do not divide the window", feature("name: a, agg: count, window: 1h, buckets: 7"), at + "buckets"},
+		{"buckets of a window of all time", feature("name: a, agg: count, window: all, buckets: 2"), at + "buckets"},
+
+		// Aggregations.
+		{"unknown aggregation", feature("name: a, agg: median, value: e.amount, window: 1h"), at + "agg"},
+		{"both agg and expr", feature("name: a, agg: count, window: 1h, expr: f.orders_1h"), at + "expr"},
+		{"neither agg nor expr", feature("name: a"), at + "agg"},
+		{"no value", feature("name: a, agg: sum, window: 1h"), at + "value"},
+		{"no window", feature("name: a, agg: count"), at + "window"},
+		{"window that is not needed", feature("name: a, agg: last, value: e.amount, window: 1h"), at + "window"},
+		{"value that is not needed", feature("name: a, agg: count, value: e.amount, window: 1h"), at + "value"},
+		{"window of a derived feature", feature("name: a, expr: f.orders_1h, window: 1h"), at + "window"},
+		{"expr reads itself", feature("name: a, expr: f.a + 1"), at + "expr"},
+		{"expr reads a feature below", feature("name: a, expr: f.b}\n      - {name: b, agg: age"), at + "expr"},
+		{"expr reads an unknown name", feature("name: a, expr: f.nosuch"), at + "expr"},
+		{"expr does not compile", feature("name: a, expr: f.orders_1h +"), at + "expr"},
+		{"when does not compile", feature("name: a, agg: age, when: e.amount >"), at + "when"},
+		{"value does not compile", feature("name: a, agg: last, value: e.amount +"), at + "value"},
+
+		// The schema.
+		{"name off the pattern", feature("name: 1a, agg: age"), at + "name"},
+		{"name longer than 63 characters", feature("name: " + strings.Repeat("a", 64) + ", agg: age"), at + "name"},
+		{"repeated name", feature("name: orders_1h, agg: age"), at + "name"},
+		{"257 features", feature("name: a, agg: age") + manyFeatures(255), "pipelines[0].features"},
+
+		// The state.
+		{"history above the range", pipeline("entity_type: user, history: 501"), "pipelines[0].history"},
+		{"history below the range", pipeline("entity_type: user, history: -1"), "pipelines[0].history"},
+		{"dedup above the range", pipeline("entity_type: user, dedup: 1025"), "pipelines[0].dedup"},
+		{"key of another form", pipeline("entity_type: user, key: device"), "pipelines[0].key"},
+		{"key without a name of a link", pipeline("entity_type: user, key: links."), "pipelines[0].key"},
+		{"key entity without entity_type", pipeline("key: entity"), "pipelines[0].entity_type"},
+		{"cache of no states", "storage: {cache_entities: 0}\n" + pipeline("entity_type: user"), "storage.cache_entities"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, tc.text)
+			code, stdout, stderr := execute([]string{"validate", "-c", path}, noEnv)
+			if code != 2 || stdout != "" {
+				t.Fatalf("exit code = %d, stdout = %q; want 2 and an empty stdout\nstderr: %s", code, stdout, stderr)
+			}
+			if want := path + ": " + tc.key + ": "; !strings.HasPrefix(stderr, want) || strings.Count(stderr, "\n") != 1 {
+				t.Errorf("stderr = %q, want one line that starts with %q", stderr, want)
+			}
+		})
+	}
+}
+
+// manyFeatures writes count sound features.
+func manyFeatures(count int) string {
+	var text strings.Builder
+	for i := range count {
+		fmt.Fprintf(&text, "      - {name: more_%d, agg: age}\n", i)
+	}
+	return text.String()
+}

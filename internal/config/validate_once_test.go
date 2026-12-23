@@ -71,9 +71,10 @@ func TestValidate_expressionCompiledOnce(t *testing.T) {
 	}
 }
 
-// What an expression gave is kept for its text in its scope with its
-// features, and for nothing else: the same text compiles in one place and
-// does not compile in another.
+// What an expression gave is kept for its text in its scope, and for nothing
+// else: the same text compiles in one place and does not compile in another.
+// The features of a pipeline are compared with it at every place, without
+// compiling it again.
 func TestValidate_sameTextInAnotherPlace(t *testing.T) {
 	pipeline := func(name string, features string) string {
 		return "  - name: " + name + "\n    entity_type: user\n    features: [" + features + "]\n" +
@@ -87,42 +88,49 @@ func TestValidate_sameTextInAnotherPlace(t *testing.T) {
 		text string
 		// keys are the keys of the problems, in the order of the file.
 		keys []string
-		// lists is how many lists of features the pipelines have.
-		lists int
+		// compiled is how many expressions the check compiled.
+		compiled int
 	}{
 		{
 			name: "record and event",
 			text: "routes:\n  - name: orders\n    topics: [orders.created]\n    when: key != \"\"\n" +
 				"pipelines:\n  - name: user-orders\n    entity_type: user\n    when: key != \"\"\n",
-			keys:  []string{"pipelines[0].when"},
-			lists: 1,
+			keys:     []string{"pipelines[0].when"},
+			compiled: 2,
 		},
 		{
 			name: "event and rule",
 			text: "pipelines:\n  - name: user-orders\n    entity_type: user\n    when: score > 0.5\n" +
 				"    rules:\n      - {name: high-score, when: score > 0.5}\n",
-			keys:  []string{"pipelines[0].when"},
-			lists: 1,
+			keys:     []string{"pipelines[0].when"},
+			compiled: 2,
 		},
 		{
 			name: "field of a mapping and condition",
 			text: "routes:\n  - name: orders\n    topics: [orders.created]\n    when: =limit\n" +
 				"    event: {type: orders.created, entity: {type: user, id: =limit}}\n",
-			keys:  []string{"routes[0].when", "routes[0].event.entity.id"},
-			lists: 0,
+			keys:     []string{"routes[0].when", "routes[0].event.entity.id"},
+			compiled: 1,
 		},
 		{
 			name: "pipelines with other features",
 			text: "pipelines:\n" + pipeline("first", feature("ab")) + pipeline("second", feature("cd")) +
 				pipeline("third", feature("ab")),
-			keys:  []string{"pipelines[1].rules[0].when"},
-			lists: 2,
+			keys:     []string{"pipelines[1].rules[0].when"},
+			compiled: 1,
 		},
 		{
-			name:  "features whose names give the same text when joined",
-			text:  "pipelines:\n" + pipeline("first", feature("ab")) + pipeline("second", feature("a")+", "+feature("b")),
-			keys:  []string{"pipelines[1].rules[0].when"},
-			lists: 2,
+			name:     "features whose names give the same text when joined",
+			text:     "pipelines:\n" + pipeline("first", feature("ab")) + pipeline("second", feature("a")+", "+feature("b")),
+			keys:     []string{"pipelines[1].rules[0].when"},
+			compiled: 1,
+		},
+		{
+			name: "derived feature above and below what it reads",
+			text: "pipelines:\n  - name: first\n    entity_type: user\n    features: [" + feature("ab") + ", {name: twice, expr: f.ab * 2}]\n" +
+				"  - name: second\n    entity_type: user\n    features: [{name: twice, expr: f.ab * 2}, " + feature("ab") + "]\n",
+			keys:     []string{"pipelines[1].features[0].expr"},
+			compiled: 1,
 		},
 	}
 	for _, tc := range cases {
@@ -135,8 +143,8 @@ func TestValidate_sameTextInAnotherPlace(t *testing.T) {
 			if strings.Join(keys, " ") != strings.Join(tc.keys, " ") {
 				t.Errorf("the problems are of %q, want %q: %+v", keys, tc.keys, v.problems)
 			}
-			if len(v.featureLists) != tc.lists {
-				t.Errorf("the pipelines have %d lists of features, want %d", len(v.featureLists), tc.lists)
+			if len(v.expressions) != tc.compiled {
+				t.Errorf("the check compiled %d expressions, want %d", len(v.expressions), tc.compiled)
 			}
 		})
 	}
