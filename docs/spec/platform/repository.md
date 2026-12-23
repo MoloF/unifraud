@@ -1,6 +1,6 @@
 ---
 id: MEC-REPOSITORY
-rev: 4
+rev: 5
 class: canon
 tier: 2
 title: "Репозиторий"
@@ -21,6 +21,7 @@ links:
 cmd/unifraud/           точка входа
 internal/               код движка: по пакету на механизм
 examples/               примеры конфигов: minimal.yaml и демо-конфиги fraud.yaml, churn.yaml
+deploy/e2e.sh           сквозная проверка поставки
 deploy/helm/unifraud/   Helm-чарт
 docs/                   спека, этапы, записи решений, ресерч
 local/                  конфиги под настоящие трубы; каталог в .gitignore
