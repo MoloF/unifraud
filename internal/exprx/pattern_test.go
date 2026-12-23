@@ -199,3 +199,34 @@ func TestRepeatSize(t *testing.T) {
 		})
 	}
 }
+
+// A constant pattern of 10000 bytes compiles, and a longer one is turned down
+// before anything reads it, also when the optimizer joins it out of pieces.
+func TestCompile_patternTooLong(t *testing.T) {
+	text := func(length int) string { return strings.Repeat("x", length) }
+	cases := []struct {
+		name   string
+		source string
+		reason string
+	}{
+		{"at the limit", `key matches "` + text(10_000) + `"`, ""},
+		{"over the limit", `key matches "` + text(10_001) + `"`, "pattern too long: it has 10001 bytes, the limit is 10000"},
+		{"over the limit in pieces", `key matches "` + text(6000) + `" + "` + text(6000) + `"`, "pattern too long: it has 12000 bytes, the limit is 10000"},
+		{"classes", `key matches "` + strings.Repeat(`\\pL`, 5000) + `"`, "pattern too long: it has 15000 bytes, the limit is 10000"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Compile(tc.source, ScopeRecord, nil)
+			if tc.reason == "" {
+				if err != nil {
+					t.Fatalf("Compile: %v", err)
+				}
+				return
+			}
+			var compileErr *CompileError
+			if !errors.As(err, &compileErr) || compileErr.Reason != tc.reason {
+				t.Fatalf("Compile: %v, want %q", err, tc.reason)
+			}
+		})
+	}
+}

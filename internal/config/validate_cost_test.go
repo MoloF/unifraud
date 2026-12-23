@@ -21,12 +21,8 @@ func allocated(work func()) uint64 {
 
 // A file may hold one expression at hundreds of keys: aliases repeat it at
 // the price of a few bytes each. Reading such a file compiles the expression
-// once for all the keys of one scope that see the same features, not once
-// for every key that holds it.
-//
-// The test holds no more than that. Pipelines with other features compile
-// the expression of a rule again, once for each list of features: the names
-// it may read through f are other names there.
+// once for all the keys of one scope, whatever features their pipelines have,
+// not once for every key that holds it.
 //
 // The count of compilations shows in the memory they take. The pattern of the
 // expressions below stands at the largest size a pattern may have, and one
@@ -53,9 +49,17 @@ func TestRead_expressionRepeatedByAliases(t *testing.T) {
 		return text.String()
 	}
 	const event = "event: {type: orders.created, entity: {type: user, id: =body.user_id}}"
-	pipeline := func(name string) string {
+	pipeline := func(name string, more string) string {
 		return "  - name: " + name + "\n    entity_type: user\n" +
-			"    features:\n      - {name: orders_1h, agg: count, window: 1h}\n    rules:\n"
+			"    features:\n      - {name: orders_1h, agg: count, window: 1h}\n" + more + "    rules:\n"
+	}
+	otherPipelines := func() string {
+		var text strings.Builder
+		for i := 1; i < keys; i++ {
+			text.WriteString(pipeline(fmt.Sprintf("p%d", i), fmt.Sprintf("      - {name: n%d, agg: count, window: 1h}\n", i)))
+			text.WriteString("      - {name: r, when: *when}\n")
+		}
+		return text.String()
 	}
 	cases := []struct {
 		name string
@@ -85,12 +89,14 @@ func TestRead_expressionRepeatedByAliases(t *testing.T) {
 				lines("        a%d: *field\n", 1, keys-1),
 		},
 		{
-			name:   "condition of a feature",
+			name:   "condition of the features of two pipelines",
 			source: eventCondition,
 			scope:  exprx.ScopeEvent,
 			text: "pipelines:\n  - name: user-orders\n    entity_type: user\n    features:\n" +
 				"      - {name: n0, agg: count, window: 1h, when: &when '" + eventCondition + "'}\n" +
-				lines("      - {name: n%d, agg: count, window: 1h, when: *when}\n", 1, keys-1),
+				lines("      - {name: n%d, agg: count, window: 1h, when: *when}\n", 1, keys/2-1) +
+				"  - name: other-orders\n    entity_type: user\n    features:\n" +
+				lines("      - {name: n%d, agg: count, window: 1h, when: *when}\n", keys/2, keys-1),
 		},
 		{
 			name:     "condition of a rule in two pipelines with the same features",
@@ -98,11 +104,21 @@ func TestRead_expressionRepeatedByAliases(t *testing.T) {
 			scope:    exprx.ScopeRule,
 			features: []string{"orders_1h"},
 			text: "pipelines:\n" +
-				pipeline("first") +
+				pipeline("first", "") +
 				"      - {name: r0, when: &when '" + ruleCondition + "'}\n" +
 				lines("      - {name: r%d, when: *when}\n", 1, keys/2-1) +
-				pipeline("second") +
+				pipeline("second", "") +
 				lines("      - {name: r%d, when: *when}\n", keys/2, keys-1),
+		},
+		{
+			name:     "condition of a rule in pipelines with different features",
+			source:   ruleCondition,
+			scope:    exprx.ScopeRule,
+			features: []string{"orders_1h"},
+			text: "pipelines:\n" +
+				pipeline("p0", "") +
+				"      - {name: r, when: &when '" + ruleCondition + "'}\n" +
+				otherPipelines(),
 		},
 	}
 	for _, tc := range cases {

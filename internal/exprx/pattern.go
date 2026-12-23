@@ -24,11 +24,17 @@ import (
 // A pattern at the limit compiles in a fraction of a millisecond.
 const maxPatternRepeats = 2000
 
+// maxPatternLength is the longest constant pattern of matches, in bytes. A
+// class such as \pL compiles to hundreds of ranges out of three bytes of
+// text, so without a limit one pattern of a hundred kilobytes takes hundreds
+// of megabytes to compile.
+const maxPatternLength = 10_000
+
 // patternCheck looks at the constant patterns of the matches of an
 // expression before expr-lang compiles them: a pattern that is not a regular
-// expression and a pattern whose repeats cost more than maxPatternRepeats do
-// not compile. A pattern that is computed is compiled on every evaluation and
-// is not looked at here.
+// expression, a pattern longer than maxPatternLength and a pattern whose
+// repeats cost more than maxPatternRepeats do not compile. A pattern that is
+// computed is compiled on every evaluation and is not looked at here.
 type patternCheck struct {
 	text string
 	// seen holds the patterns the check has looked at: the pass after the
@@ -73,6 +79,9 @@ func (c *patternCheck) Visit(node *ast.Node) {
 // of it: a repeat is still one node of the parsed pattern, and its copies are
 // made later.
 func patternProblem(pattern string) string {
+	if len(pattern) > maxPatternLength {
+		return fmt.Sprintf("pattern too long: it has %d bytes, the limit is %d", len(pattern), maxPatternLength)
+	}
 	parsed, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
 		return err.Error()

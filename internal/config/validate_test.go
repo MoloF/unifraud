@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -548,6 +549,142 @@ func TestRead_oneProblem(t *testing.T) {
 			key:    "pipelines[0].features[0].expr",
 			reason: "unknown name e",
 		},
+
+		// The definitions of features.
+		{
+			name:   "feature with neither agg nor expr",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n}\n",
+			key:    "pipelines[0].features[0].agg",
+			reason: `either agg or expr`,
+		},
+		{
+			name:   "feature with both agg and expr",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: a, agg: count, window: 1h}\n      - {name: n, agg: count, window: 1h, expr: f.a}\n",
+			key:    "pipelines[0].features[1].expr",
+			reason: `either agg or expr, not both`,
+		},
+		{
+			name:   "aggregation without its window",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count}\n",
+			key:    "pipelines[0].features[0].window",
+			reason: `is required for agg count`,
+		},
+		{
+			name:   "aggregation without its value",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: sum, window: 1h}\n",
+			key:    "pipelines[0].features[0].value",
+			reason: `is required for agg sum`,
+		},
+		{
+			name:   "aggregation without a window that has no value",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: last}\n",
+			key:    "pipelines[0].features[0].value",
+			reason: `is required for agg last`,
+		},
+		{
+			name:   "value of an aggregation that takes none",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count, window: 1h, value: e.amount}\n",
+			key:    "pipelines[0].features[0].value",
+			reason: `agg count does not take it`,
+		},
+		{
+			name:   "window of an aggregation that takes none",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: last, value: e.amount, window: 1h}\n",
+			key:    "pipelines[0].features[0].window",
+			reason: `agg last does not take it`,
+		},
+		{
+			name:   "buckets of an aggregation without a window",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: age, buckets: 10}\n",
+			key:    "pipelines[0].features[0].buckets",
+			reason: `agg age does not take it`,
+		},
+		{
+			name:   "buckets of a window of all",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count, window: all, buckets: 10}\n",
+			key:    "pipelines[0].features[0].buckets",
+			reason: `a window "all" has one bucket`,
+		},
+		{
+			name:   "buckets that do not divide the window",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count, window: 1h, buckets: 7}\n",
+			key:    "pipelines[0].features[0].buckets",
+			reason: `the window of 3600 seconds does not divide into 7 buckets`,
+		},
+		{
+			name:   "more buckets than seconds",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count, window: 10s, buckets: 20}\n",
+			key:    "pipelines[0].features[0].buckets",
+			reason: `does not divide`,
+		},
+		{
+			name:   "derived feature with a value",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, expr: 1 + 1, value: e.amount}\n",
+			key:    "pipelines[0].features[0].value",
+			reason: `a derived feature does not take it`,
+		},
+		{
+			name:   "derived feature with types of events",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, expr: 1 + 1, on: [orders.created]}\n",
+			key:    "pipelines[0].features[0].on",
+			reason: `a derived feature does not take it`,
+		},
+		{
+			name:   "derived feature with a condition",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, expr: 1 + 1, when: e.amount > 1}\n",
+			key:    "pipelines[0].features[0].when",
+			reason: `a derived feature does not take it`,
+		},
+		{
+			name:   "derived feature with a window",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, expr: 1 + 1, window: 1h}\n",
+			key:    "pipelines[0].features[0].window",
+			reason: `a derived feature does not take it`,
+		},
+		{
+			name:   "derived feature with buckets",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, expr: 1 + 1, buckets: 2}\n",
+			key:    "pipelines[0].features[0].buckets",
+			reason: `a derived feature does not take it`,
+		},
+		{
+			name:   "derived feature that reads itself",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, expr: f.n + 1}\n",
+			key:    "pipelines[0].features[0].expr",
+			reason: `feature n reads itself (1:1)`,
+		},
+		{
+			name:   "derived feature that reads a feature below",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: doubled, expr: 2 * f.n}\n      - {name: n, agg: count, window: 1h}\n",
+			key:    "pipelines[0].features[0].expr",
+			reason: `feature n stands below in the list: a derived feature reads only the features above it (1:5)`,
+		},
+		{
+			name:   "features read by a computed name",
+			text:   "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count, window: 1h}\n      - {name: all, expr: len(f)}\n",
+			key:    "pipelines[0].features[1].expr",
+			reason: `a feature is read by a constant name`,
+		},
+
+		// Numbers the storage needs.
+		{
+			name:   "memtable of zero",
+			text:   "storage: {memtable_mb: 0}\n",
+			key:    "storage.memtable_mb",
+			reason: "expected 1 or more",
+		},
+		{
+			name:   "negative block cache",
+			text:   "storage: {block_cache_mb: -1}\n",
+			key:    "storage.block_cache_mb",
+			reason: "expected 1 or more",
+		},
+		{
+			name:   "cache of no states",
+			text:   "storage: {cache_entities: 0}\n",
+			key:    "storage.cache_entities",
+			reason: "expected 1 or more",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,6 +706,45 @@ func TestRead_oneProblem(t *testing.T) {
 				t.Errorf("reason takes more than one line: %q", problem.Reason)
 			}
 		})
+	}
+}
+
+// A pipeline has at most 256 features, and that many are accepted.
+func TestRead_numberOfFeatures(t *testing.T) {
+	for count, want := range map[int]int{256: 0, 257: 1} {
+		var text strings.Builder
+		text.WriteString("pipelines:\n  - name: a\n    entity_type: user\n    features:\n")
+		for i := range count {
+			fmt.Fprintf(&text, "      - {name: n%d, agg: count, window: 1h}\n", i)
+		}
+		_, _, problems := read([]byte(text.String()), lookup(nil))
+		if len(problems) != want {
+			t.Fatalf("read gave %d problems for %d features, want %d: %+v", len(problems), count, want, problems)
+		}
+		if want == 1 && (problems[0].Key != "pipelines[0].features" || !containsAll(problems[0].Reason, "256", "257")) {
+			t.Errorf("the problem is %+v, want it at pipelines[0].features with both numbers", problems[0])
+		}
+	}
+}
+
+// Every aggregation is accepted with exactly the keys it needs.
+func TestRead_everyAggregation(t *testing.T) {
+	value, window := ", value: e.amount", ", window: 1h, buckets: 60"
+	keys := map[string]string{
+		"count": window, "sum": value + window, "avg": value + window, "min": value + window, "max": value + window,
+		"stddev": value + window, "distinct": value + window, "entropy": value + window,
+		"interval_mean": window, "interval_cv": window,
+		"last": value, "value": value, "since_last": "", "age": "",
+	}
+	if len(keys) != len(aggregations) {
+		t.Fatalf("the test knows %d aggregations, the config %d", len(keys), len(aggregations))
+	}
+	for name, with := range keys {
+		text := "pipelines:\n  - name: a\n    entity_type: user\n    features:\n" +
+			"      - {name: n, agg: " + name + with + ", on: [orders.created], when: e.amount > 0, default: 2, transform: log1p}\n"
+		if _, _, problems := read([]byte(text), lookup(nil)); len(problems) > 0 {
+			t.Errorf("agg %s: %+v", name, problems)
+		}
 	}
 }
 
@@ -718,9 +894,6 @@ func TestRead_rulesOfMechanismsAreNotChecked(t *testing.T) {
 	}{
 		{"route without an event and a label", "routes:\n  - {name: orders, topics: [a]}\n"},
 		{"route of an unknown source", "routes:\n  - name: orders\n    source: nope\n    topics: [a]\n    event:\n      type: t\n      entity: {type: user, id: =body.id}\n"},
-		{"feature with neither agg nor expr", "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n}\n"},
-		{"aggregation without its window", "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: n, agg: count}\n"},
-		{"derived feature that reads a feature below", "pipelines:\n  - name: a\n    entity_type: user\n    features:\n      - {name: doubled, expr: f.n * 2}\n      - {name: n, agg: count, window: 1h}\n"},
 		{"flag_at above act_at", "pipelines:\n  - name: a\n    entity_type: user\n    policy: {flag_at: 0.9, act_at: 0.5}\n"},
 		{"kafka output without a topic", "outputs:\n  - {name: out, type: kafka}\n"},
 		{"unknown kind of a reason", "outputs:\n  - {name: out, type: stdout, kinds: [nosuch]}\n"},
