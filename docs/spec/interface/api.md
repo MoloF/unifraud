@@ -1,6 +1,6 @@
 ---
 id: MEC-API
-rev: 2
+rev: 3
 class: canon
 tier: 2
 title: "REST API"
@@ -226,7 +226,7 @@ Content-Type: application/json
 {"id": "ord-evt-7731", "type": "order_created", "timestamp": "2026-03-14T09:26:53.120Z", "payload": {"userId": "u-42", "total": 129.5}}
 ```
 
-Ответ `200`. В решении опущены поля `models`, `features`, `rules_version` и `schema_hash`; настоящий ответ несёт их все. Веса причин посчитаны по MEC-DECISION: при медиане `orders_1h`, равной 1, отклонение признака — 5,5, силы причин — 1 и 9/11, веса — 0.55 и 0.45:
+Ответ `200`. Событие дал маршрут `order-created`. В решении опущены поля `models`, `features`, `rules_version` и `schema_hash`; настоящий ответ несёт их все. Веса причин посчитаны по MEC-DECISION: при медиане `orders_1h`, равной 1, отклонение признака — 5,5, силы причин — 1 и 9/11, веса — 0.55 и 0.45:
 
 ```json
 {
@@ -237,7 +237,7 @@ Content-Type: application/json
   "dlq": 0,
   "decisions": [
     {
-      "id": "019cebab87c0-a7793dcc32428f162f7b51f50067b578",
+      "id": "019cebab87c0-370881ac453f226c7111eab7de855df3",
       "kind": "decision",
       "pipeline": "orders",
       "entity": {"type": "user", "id": "u-42"},
