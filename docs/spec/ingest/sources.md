@@ -1,6 +1,6 @@
 ---
 id: MEC-SOURCES
-rev: 2
+rev: 3
 class: canon
 tier: 2
 title: "Источники"
@@ -28,7 +28,7 @@ sources:
     topics: [shop.orders, "accounts.*"]   # default: the topics of the routes
     start: earliest
     dlq_topic: shop.unifraud-dlq
-    sasl: {mechanism: scram-sha-512, username: unifraud, password: "${KAFKA_PASSWORD}"}
+    sasl: {mechanism: scram-sha-512, username: unifraud, password: '${KAFKA_PASSWORD}'}
     tls: {enabled: true, ca_file: /etc/unifraud/ca.pem}
 ```
 
