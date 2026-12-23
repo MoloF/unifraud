@@ -92,9 +92,9 @@ MEC-CASES, MEC-LABELS, MEC-SUGGESTIONS, MEC-SWEEP, MEC-SAMPLES, MEC-TRAINING, ME
 
 Сценарий оттока без часов сервера: последнее событие сущности — в `t0`, события других довели время потока до `t0` + `idle_for`. Проход выносит по ней решение `@sweep` с временем `T` и признаками на `T`; правило `type == "@sweep" && f.orders_30d == 0` открывает кейс, сообщение `decision` без `event_id` стоит в очереди выхода; второй проход дополняет тот же кейс. Сущность, чей `last_seen` позже `T` − `idle_for`, не оценена; без новых событий проход не начинается; 12 000 состояний при `sweep.batch` 5000 пройдены за три шага, батч между шагами обработан; состояние после прохода то же байт в байт.
 
-### `validate` отвергает негодные `sweep`, `suggestions` и `label` {#AC-100012 done=false}
+### `validate` отвергает негодные `sweep`, `suggestions` и `label` {#AC-100012 done=false rev=2}
 
-Таблица конфигов с одной ошибкой в каждом: `unifraud validate` возвращает код 2 и называет пайплайн и ключ. Случаи: при `sweep.every` больше нуля — `idle_for` равен нулю или `sweep.batch` меньше 1; `suggestions.min_precision` вне (0,1]; `min_support` и `max_open` меньше 1; `overload_window` равен 0; `overload_ratio` не больше 0; `label` с символом `/`. Конфиг со значениями по умолчанию проходит.
+Таблица конфигов с одной ошибкой в каждом: `unifraud validate` возвращает код 2 и называет пайплайн и ключ. Случаи: при `sweep.every` больше нуля — `idle_for` равен нулю или `sweep.batch` меньше 1; `suggestions.min_precision` вне (0,1]; `min_support` и `max_open` меньше 1; `overload_window` равен 0; `overload_ratio` не больше 0; `overload_min_open` меньше 0; `label` с символом `/`. Конфиг со значениями по умолчанию проходит.
 
 ### Модель новой схемы предлагается без сравнения {#AC-100013 done=false}
 
