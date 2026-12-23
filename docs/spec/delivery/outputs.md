@@ -1,5 +1,6 @@
 ---
 id: MEC-OUTPUTS
+rev: 2
 class: canon
 tier: 2
 title: "Выходы"
@@ -25,13 +26,13 @@ outputs:
     brokers: [kafka-1:9092, kafka-2:9092]
     topic: unifraud.results
     kinds: [verdict, case]
-    sasl: {mechanism: scram-sha-512, username: unifraud, password: "${KAFKA_PASSWORD}"}
+    sasl: {mechanism: scram-sha-512, username: unifraud, password: '${KAFKA_PASSWORD}'}
     tls: {enabled: true, ca_file: /etc/unifraud/ca.pem}
 
   - name: hook
     type: webhook
     url: https://backoffice.example/hooks/unifraud
-    secret: ${HOOK_SECRET}
+    secret: '${HOOK_SECRET}'
     pipelines: [payments]
     timeout: 5s
     retry: {min: 1s, max: 5m, jitter: 0.2}
