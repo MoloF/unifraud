@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp/syntax"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -228,5 +230,165 @@ func TestCompile_patternTooLong(t *testing.T) {
 				t.Fatalf("Compile: %v, want %q", err, tc.reason)
 			}
 		})
+	}
+}
+
+// joinPatterns writes an expression that matches the key against every
+// pattern, and returns it with the place of the last matches in it.
+func joinPatterns(patterns ...string) (source string, lastColumn int) {
+	parts := make([]string, len(patterns))
+	for i, pattern := range patterns {
+		parts[i] = `key matches ` + pattern
+	}
+	source = strings.Join(parts, " || ")
+	return source, strings.LastIndex(source, "matches") + 1
+}
+
+// The constant patterns of one expression have a limit together: with the
+// patterns below the expression is exactly at it and compiles, and one more
+// pattern, the smallest there is, does not. The error names the size, the
+// limit and the matches that went over.
+func TestCompile_patternsTogether(t *testing.T) {
+	if maxPatternsSize != 10_000 {
+		t.Fatalf("the test is written for a limit of 10000, the limit is %d", maxPatternsSize)
+	}
+	repeat := func(pattern string, count int) []string {
+		patterns := make([]string, count)
+		for i := range patterns {
+			patterns[i] = pattern
+		}
+		return patterns
+	}
+	letter := patternSize(parsePattern(t, `\pL`))
+	if letter < 600 {
+		t.Fatalf(`the size of \pL is %d, want more than 600`, letter)
+	}
+	// As many classes as fit, and a literal for what they leave.
+	letters := append(repeat(`"\\pL"`, int(10_000/letter)), `"`+strings.Repeat("x", int(10_000%letter))+`"`)
+
+	cases := []struct {
+		name string
+		// patterns are at the limit together, each as it is written in the
+		// expression.
+		patterns []string
+		// next is the pattern that goes over it, and size what all of them
+		// take with it.
+		next string
+		size int
+	}{
+		{"repeats", repeat(`"x{0,1000}"`, 5), `"y"`, 10_001},
+		{"repeats and a large one", repeat(`"x{0,1000}"`, 5), `"^x{0,1000}$"`, 12_002},
+		{"classes without repeats", letters, `"y"`, 10_001},
+		{"lists of words", repeat(`"`+strings.Repeat("x", 1000)+`"`, 10), `"y"`, 10_001},
+		{"pieces that the optimizer joins", repeat(`"x{0," + "1000}"`, 5), `"y" + "z"`, 10_002},
+		{"constants and pieces", append(repeat(`"x{0,1000}"`, 4), `"x{0," + "1000}"`), `"y" + "z"`, 10_002},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, _ := joinPatterns(tc.patterns...)
+			if _, err := Compile(source, ScopeRecord, nil); err != nil {
+				t.Fatalf("Compile at the limit: %v", err)
+			}
+			source, column := joinPatterns(append(slices.Clone(tc.patterns), tc.next)...)
+			_, err := Compile(source, ScopeRecord, nil)
+			var compileErr *CompileError
+			if !errors.As(err, &compileErr) {
+				t.Fatalf("Compile over the limit: error = %v, want *CompileError", err)
+			}
+			for _, part := range []string{"patterns too large", strconv.Itoa(tc.size), strconv.Itoa(maxPatternsSize)} {
+				if !strings.Contains(compileErr.Reason, part) {
+					t.Errorf("reason = %q, want it to contain %q", compileErr.Reason, part)
+				}
+			}
+			if compileErr.Line != 1 || compileErr.Column != column {
+				t.Errorf("place = %d:%d, want 1:%d, the matches that goes over the limit", compileErr.Line, compileErr.Column, column)
+			}
+		})
+	}
+}
+
+// The patterns count together wherever they stand, and a computed pattern
+// does not count.
+func TestCompile_patternsTogetherAtAnyPlace(t *testing.T) {
+	const pattern = `"^x{0,1000}$"`
+	four := `key matches ` + pattern + ` && topic matches ` + pattern +
+		` && any(body.items, # matches ` + pattern + `) && (body.kind matches ` + pattern + ` ? 1 : 2) == 1`
+	cases := []struct {
+		name   string
+		source string
+		fails  bool
+	}{
+		{"four patterns", four, false},
+		{"four patterns and computed ones", four + ` && key matches topic && key matches body.pattern`, false},
+		{"five patterns", four + ` && body.name matches ` + pattern, true},
+		{"the fifth in a branch that is never taken", four + ` && (false && key matches ` + pattern + `)`, true},
+		{"the fifth in the bound of a slice", four + ` && len(body.items[key matches ` + pattern + ` ? 1 : 2:]) > 0`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Compile(tc.source, ScopeRecord, nil)
+			if !tc.fails {
+				if err != nil {
+					t.Fatalf("Compile: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "patterns too large") {
+				t.Errorf("Compile: %v, want an error about the patterns together", err)
+			}
+		})
+	}
+}
+
+func parsePattern(t *testing.T, pattern string) *syntax.Regexp {
+	t.Helper()
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		t.Fatalf("syntax.Parse(%q): %v", pattern, err)
+	}
+	return parsed
+}
+
+// The size of a pattern is the instructions of its program and the ranges of
+// its classes.
+func TestPatternSize(t *testing.T) {
+	cases := []struct {
+		pattern string
+		want    int64
+	}{
+		{`abc`, 3},
+		{`^x{0,1000}$`, 2002},
+		{`[a-z0-9]`, 3},
+		{`[a-z][0-9]`, 4},
+		// The ranges of a class inside a repeat count once.
+		{`[a-z0-9]{10}`, 12},
+		{`([a-z]{2}-){3}`, 16},
+		{`[a-z0-9]*`, 5},
+		{`.`, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.pattern, func(t *testing.T) {
+			if got := patternSize(parsePattern(t, tc.pattern)); got != tc.want {
+				t.Errorf("patternSize = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A list of words takes no more than its text, so the longest list one
+// pattern may hold fits in an expression.
+func TestPatternSize_listOfWords(t *testing.T) {
+	words := make([]string, 900)
+	for i := range words {
+		words[i] = fmt.Sprintf("word-%03d", i*i%1000)
+	}
+	for _, pattern := range []string{
+		strings.Join(words, "|"),
+		`^(` + strings.Join(words, "|") + `)$`,
+		`^(?:` + strings.Join(words[:3], "|") + `)$`,
+	} {
+		if got := patternSize(parsePattern(t, pattern)); got > int64(len(pattern)) {
+			t.Errorf("the size of a list of words of %d bytes is %d, want no more than its length", len(pattern), got)
+		}
 	}
 }

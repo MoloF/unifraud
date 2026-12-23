@@ -95,6 +95,10 @@ func TestProgram_Eval_recordExamples(t *testing.T) {
 		{`unix(body.timestamp)`, gives, 1772529300},
 		{`len(body.payload.items)`, gives, 2},
 		{`body.payload.items[0].sku`, gives, "a1"},
+		{`let n = len(body.payload.items); n > 1 && n < 10`, gives, true},
+		{`date(body.timestamp).In(timezone("Europe/Berlin")).Hour()`, gives, 10},
+		{`date(body.timestamp).Local().Hour()`, failsCompile, nil},
+		{`keys(body.payload)`, failsCompile, nil},
 		{`now()`, failsCompile, nil},
 	}
 	for _, tc := range cases {
@@ -231,6 +235,7 @@ func TestProgram_EvalBool(t *testing.T) {
 		{"number is an error", `body.payload.userId`, false, true},
 		{"string is an error", `body.payload.currency`, false, true},
 		{"list is an error", `body.payload.items`, false, true},
+		{"method that is not called is an error", `coalesce(date("2026-03-03")).IsZero`, false, true},
 		{"runtime error stays an error", `body.payload.promo.code == "x"`, false, true},
 		{"comparison with nil", `nil == "x"`, false, false},
 	}

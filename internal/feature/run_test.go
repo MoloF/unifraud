@@ -251,35 +251,6 @@ func TestRun_selection(t *testing.T) {
 	}
 }
 
-func TestMatchType(t *testing.T) {
-	cases := []struct {
-		pattern, text string
-		want          bool
-	}{
-		{"orders.created", "orders.created", true},
-		{"orders.created", "orders.create", false},
-		{"orders", "orders.created", false},
-		{"orders.*", "orders.", true},
-		{"orders.*", "orders", false},
-		{"*", "", true},
-		{"", "", true},
-		{"", "a", false},
-		{"*.created", "orders.created", true},
-		{"*.created", "orders.created.late", false},
-		{"o*s.*d", "orders.created", true},
-		{"a*b*c", "a1b2b3c", true},
-		{"a*b*c", "a1c2b", false},
-		{"**", "a", true},
-		{"a*ab", "aab", true},
-		{"orders.c?eated", "orders.created", false},
-	}
-	for _, tc := range cases {
-		if got := matchType(tc.pattern, tc.text); got != tc.want {
-			t.Errorf("matchType(%q, %q) = %t, want %t", tc.pattern, tc.text, got, tc.want)
-		}
-	}
-}
-
 // A value that does not fit is skipped by its own feature and counted; the
 // others take the event.
 func TestRun_valueThatDoesNotFit(t *testing.T) {

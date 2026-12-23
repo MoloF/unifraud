@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,11 +132,22 @@ func TestBadger_budgetFollowsMemtable(t *testing.T) {
 // it lets through is committed, and one more byte or operation is turned down
 // with nothing written.
 func TestBadger_batchOverLimit(t *testing.T) {
+	s := mustOpen(t, testOptions(t.TempDir()))
+	defer func() { _ = s.Close() }()
+	// The values are below the size from which one goes to the value log:
+	// every byte of them counts.
 	ofBytes := func(size int64) *Batch {
 		batch := NewBatch()
-		batch.Put([]byte("k/first"), []byte("1"))
-		rest := size - batch.Size() - int64(len("k/large")) - opOverhead
-		batch.Put([]byte("k/large"), make([]byte, rest))
+		for i := 0; batch.Size() < size; i++ {
+			key := []byte(fmt.Sprintf("k/%05d", i))
+			rest := size - batch.Size() - int64(len(key)) - opOverhead
+			// What is left for the last value may be over the size of one
+			// value but too little for two operations.
+			if rest >= s.logged {
+				rest = min(s.logged-1, rest-100)
+			}
+			batch.Put(key, make([]byte, rest))
+		}
 		return batch
 	}
 	ofOps := func(count int64) *Batch {
@@ -144,8 +157,6 @@ func TestBadger_batchOverLimit(t *testing.T) {
 		}
 		return batch
 	}
-	s := mustOpen(t, testOptions(t.TempDir()))
-	defer func() { _ = s.Close() }()
 	maxBytes := s.db.MaxBatchSize() - finalEntrySize - 1
 	maxOps := s.db.MaxBatchCount() - 2
 
@@ -168,6 +179,95 @@ func TestBadger_batchOverLimit(t *testing.T) {
 	}
 	mustApply(t, s, ofBytes(maxBytes))
 	mustApply(t, s, ofOps(maxOps))
+}
+
+// A value over the limit of a transaction goes to the value log and takes a
+// pointer in the transaction, so a batch with it is applied: a record that
+// did not map is kept as it arrived, whatever its size. The rest of the batch
+// counts as before.
+func TestBadger_valueOverLimit(t *testing.T) {
+	options := testOptions(t.TempDir())
+	options.MemtableMB = 8
+	s := mustOpen(t, options)
+	const size = 3 << 20
+	if limit := s.db.MaxBatchSize(); limit >= size {
+		t.Fatalf("the limit of a transaction is %d bytes, the test needs a value of %d bytes to be over it", limit, size)
+	}
+	// Bytes that do not repeat: a block read back from a wrong place shows.
+	large := make([]byte, size)
+	_, _ = rand.NewChaCha8([32]byte{}).Read(large)
+	key := Key(PrefixDLQ, "1", "main", "orders", "0", "7")
+	batch := NewBatch()
+	batch.PutTTL(key, large, time.Hour)
+	batch.Put(Key(PrefixOffset, "main", "orders", "0"), []byte("8"))
+	mustApply(t, s, batch)
+
+	// The batch is over the limit again as soon as the values that stay in
+	// the memtable are.
+	small := make([]byte, s.logged-1)
+	for i := int64(0); i*s.logged <= s.db.MaxBatchSize(); i++ {
+		batch.Put(Key(PrefixState, fmt.Sprint(i)), small)
+	}
+	if err := s.Apply(context.Background(), batch); !errors.Is(err, ErrBatchTooBig) {
+		t.Errorf("Apply with small values over the limit: %v, want ErrBatchTooBig", err)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	s = mustOpen(t, options)
+	defer func() { _ = s.Close() }()
+	got, found, err := s.Get(context.Background(), key)
+	if err != nil || !found {
+		t.Fatalf("Get after a reopen: found %v, error %v", found, err)
+	}
+	if !bytes.Equal(got, large) {
+		t.Errorf("the value read back has %d bytes and differs from the %d bytes written", len(got), len(large))
+	}
+	if offset, _ := mustGet(t, s, string(Key(PrefixOffset, "main", "orders", "0"))); offset != "8" {
+		t.Errorf("the offset of the same batch = %q, want 8", offset)
+	}
+}
+
+// The size from which a value goes to the value log is counted the way Badger
+// counts it: a value one byte below it takes all its bytes in a transaction,
+// a value of that very size takes a pointer of 12 bytes. A batch of exactly
+// the limit is applied with either of them, and one more byte is over it.
+func TestBadger_valueAtTheThreshold(t *testing.T) {
+	s := mustOpen(t, testOptions(t.TempDir()))
+	defer func() { _ = s.Close() }()
+	maxBytes := s.db.MaxBatchSize() - finalEntrySize - 1
+
+	for _, tc := range []struct {
+		name string
+		// length is the length of the value, counted is what it takes.
+		length  int64
+		counted int64
+	}{
+		{"below the threshold", s.logged - 1, s.logged - 1},
+		{"at the threshold", s.logged, 12},
+	} {
+		// ofBytes is a batch with that value that takes size bytes. Two more
+		// values, far below the threshold, fill it up.
+		ofBytes := func(size int64) *Batch {
+			batch := NewBatch()
+			batch.Put([]byte("k/value"), make([]byte, tc.length))
+			rest := size - tc.counted - 3*(int64(len("k/value"))+opOverhead)
+			batch.Put([]byte("k/first"), make([]byte, rest/2))
+			batch.Put([]byte("k/other"), make([]byte, rest-rest/2))
+			return batch
+		}
+		err := s.Apply(context.Background(), ofBytes(maxBytes+1))
+		if !errors.Is(err, ErrBatchTooBig) {
+			t.Fatalf("%s: a batch one byte over the limit: %v, want ErrBatchTooBig", tc.name, err)
+		}
+		if want := fmt.Sprintf("the batch takes %d bytes", maxBytes+1); !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %q, want it to contain %q", tc.name, err, want)
+		}
+		if err := s.Apply(context.Background(), ofBytes(maxBytes)); err != nil {
+			t.Errorf("%s: a batch of exactly the limit: %v", tc.name, err)
+		}
+	}
 }
 
 // A power failure cannot be staged in a test. What can be seen is that Sync

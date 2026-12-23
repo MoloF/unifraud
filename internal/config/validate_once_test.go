@@ -15,7 +15,7 @@ func checked(t *testing.T, text string) *validator {
 	}
 	applyDefaults(doc)
 	v := newValidator(doc)
-	v.routes(doc.config.Routes)
+	v.routes(doc.config.Routes, doc.config.Sources)
 	v.pipelines(doc.config.Pipelines)
 	return v
 }
@@ -94,6 +94,7 @@ func TestValidate_sameTextInAnotherPlace(t *testing.T) {
 		{
 			name: "record and event",
 			text: "routes:\n  - name: orders\n    topics: [orders.created]\n    when: key != \"\"\n" +
+				"    event: {type: orders.created, entity: {type: user, id: =body.user_id}}\n" +
 				"pipelines:\n  - name: user-orders\n    entity_type: user\n    when: key != \"\"\n",
 			keys:     []string{"pipelines[0].when"},
 			compiled: 2,

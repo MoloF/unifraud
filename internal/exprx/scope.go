@@ -142,13 +142,25 @@ func (s Scope) hasFeatures() bool {
 // the variables, the functions of the config and the builtins that are off.
 func (s Scope) options() ([]expr.Option, error) {
 	options := functions()
-	// The current time would make the result depend on the moment of
-	// processing, and a replay of the history would give other numbers.
-	options = append(options, expr.DisableBuiltin("now"))
+	for _, name := range []string{
+		// The current time would make the result depend on the moment of
+		// processing, and a replay of the history would give other numbers.
+		"now",
+		// The builtins of these names read the time zone of the server, and
+		// a call with "::" in front of it would reach them past the
+		// functions of this package that take their place.
+		"date", "timezone",
+		// They give the keys of a map in a random order.
+		"keys", "values", "toPairs",
+	} {
+		options = append(options, expr.DisableBuiltin(name))
+	}
 	// $env is all the variables of the scope as one value. A read through it
 	// is not checked the way a read of a name is: it would reach a feature
 	// that the pipeline does not have.
 	options = append(options, expr.DisableBuiltin("$env"))
+	// The compilation puts the calls of it into an expression.
+	options = append(options, expr.Function(printableName, printable))
 	switch s {
 	case ScopeRecord:
 		options = append(options, expr.Env(RecordVars{}))

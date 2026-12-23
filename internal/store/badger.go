@@ -39,6 +39,10 @@ const maxInlineValue = 1 << 20
 // flags. The limits of the operations leave a place for it.
 const finalEntrySize = 64
 
+// valuePointerSize is what Badger counts for a value that goes to the value
+// log: the pointer that stays in its place in the memtable.
+const valuePointerSize = 12
+
 // BadgerOptions are the parameters of the storage on disk: the keys of the
 // storage section of the config.
 type BadgerOptions struct {
@@ -59,8 +63,10 @@ type BadgerOptions struct {
 // Badger is the storage on disk. One process opens a data directory: Badger
 // holds a lock on it.
 type Badger struct {
-	db       *badger.DB
-	limit    Budget
+	db    *badger.DB
+	limit Budget
+	// logged is the length from which a value goes to the value log.
+	logged   int64
 	log      *slog.Logger
 	sealed   *sealedLogs
 	stopGC   context.CancelFunc
@@ -97,12 +103,13 @@ func openBadger(options BadgerOptions, inlineValue int64, ticker tickerFunc) (*B
 		return nil, fmt.Errorf("open storage in %q: storage.block_cache_mb is %d: expected from 1 to %d", options.Path, options.BlockCacheMB, maxBlockCacheMB)
 	}
 	memtable := int64(options.MemtableMB) << 20
+	// A tenth of the memtable is below the limit of a transaction, which
+	// Badger puts at 15 percent of it.
+	logged := min(inlineValue, memtable/10)
 	config := badger.DefaultOptions(options.Path).
 		WithMemTableSize(memtable).
 		WithBlockCacheSize(int64(options.BlockCacheMB) << 20).
-		// A tenth of the memtable is below the limit of a transaction, which
-		// Badger puts at 15 percent of it.
-		WithValueThreshold(min(inlineValue, memtable/10)).
+		WithValueThreshold(logged).
 		// A transaction here only writes, so it has nothing to conflict with.
 		WithDetectConflicts(false).
 		WithLogger(badgerLog{options.Log})
@@ -115,6 +122,7 @@ func openBadger(options BadgerOptions, inlineValue int64, ticker tickerFunc) (*B
 	b := &Badger{
 		db:       db,
 		limit:    Budget{Bytes: db.MaxBatchSize(), Ops: db.MaxBatchCount()},
+		logged:   logged,
 		log:      options.Log,
 		sealed:   &sealedLogs{directory: options.Path},
 		stopGC:   cancel,
@@ -225,9 +233,9 @@ func (b *Badger) Apply(ctx context.Context, batch *Batch) error {
 	// Badger turns down a transaction that reaches its limit, not only one
 	// that is over it. The check stands before the transaction, so that the
 	// error tells the size of the whole batch and what to do.
-	if batch.Size()+finalEntrySize >= b.limit.Bytes || int64(batch.Len())+1 >= b.limit.Ops {
-		return fmt.Errorf("apply: %w: the batch has %d bytes in %d operations, the limit is %d bytes and %d operations; raise storage.memtable_mb",
-			ErrBatchTooBig, batch.Size(), batch.Len(), b.limit.Bytes, b.limit.Ops)
+	if size := b.transactionSize(batch); size+finalEntrySize >= b.limit.Bytes || int64(batch.Len())+1 >= b.limit.Ops {
+		return fmt.Errorf("apply: %w: the batch takes %d bytes in %d operations, the limit is %d bytes and %d operations; raise storage.memtable_mb",
+			ErrBatchTooBig, size, batch.Len(), b.limit.Bytes, b.limit.Ops)
 	}
 
 	txn := b.db.NewTransaction(true)
@@ -252,6 +260,21 @@ func (b *Badger) Apply(ctx context.Context, batch *Batch) error {
 		return fmt.Errorf("apply: %w", err)
 	}
 	return nil
+}
+
+// transactionSize is what a batch takes in a transaction, the way Badger
+// counts it: a value that goes to the value log takes its pointer only. So
+// one large value, a record of many megabytes that is kept as it arrived,
+// fits whatever the memtable is. Counted in full, it would be turned down on
+// every attempt, and the source would never get past that record.
+func (b *Badger) transactionSize(batch *Batch) int64 {
+	size := batch.Size()
+	for i := range batch.ops {
+		if length := int64(len(batch.ops[i].value)); length >= b.logged {
+			size += valuePointerSize - length
+		}
+	}
+	return size
 }
 
 // Sync implements Store.

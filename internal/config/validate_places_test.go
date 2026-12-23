@@ -38,6 +38,7 @@ func TestRead_expressionAtEveryPlace(t *testing.T) {
 		labelName   = "name: marked"
 		labelEntity = "entity: {type: user, id: =body.user_id}"
 		labelValue  = "value: 1"
+		validEvent  = "event: {" + eventType + ", " + eventEntity + "}"
 	)
 
 	cases := []struct {
@@ -46,8 +47,8 @@ func TestRead_expressionAtEveryPlace(t *testing.T) {
 		reason string
 	}{
 		// A route: the scope of a record has no features.
-		{"routes[0].when", route("when: f.n > 1"), "unknown name f"},
-		{"routes[0].foreach", route("foreach: f.n"), "unknown name f"},
+		{"routes[0].when", route("when: f.n > 1", validEvent), "unknown name f"},
+		{"routes[0].foreach", route("foreach: f.n", validEvent), "unknown name f"},
 		{"routes[0].event.id", event("id: =f.n", eventType, eventEntity), "unknown name f"},
 		{"routes[0].event.time", event("time: =f.n", eventType, eventEntity), "unknown name f"},
 		{"routes[0].event.type", event("type: =f.n", eventEntity), "unknown name f"},

@@ -35,6 +35,9 @@ const (
 	defaultSourceGroup = "unifraud"
 	defaultSourceStart = "earliest"
 
+	// A tls block that only names a file of certificates turns TLS on.
+	defaultTLSEnabled = true
+
 	defaultPipelineKey = "entity"
 	defaultHistory     = 30
 	defaultDedup       = 64
@@ -125,6 +128,7 @@ func applyDefaults(doc *document) {
 		at := fmt.Sprintf("sources[%d]", i)
 		byDefault(doc, at+".group", &source.Group, defaultSourceGroup)
 		byDefault(doc, at+".start", &source.Start, defaultSourceStart)
+		applyTLSDefaults(doc, source.TLS, at+".tls")
 	}
 
 	for i := range c.Pipelines {
@@ -139,6 +143,15 @@ func applyDefaults(doc *document) {
 		byDefault(doc, at+".retry.min", &output.Retry.Min, defaultRetryMin)
 		byDefault(doc, at+".retry.max", &output.Retry.Max, defaultRetryMax)
 		byDefault(doc, at+".retry.jitter", &output.Retry.Jitter, defaultRetryJitter)
+		applyTLSDefaults(doc, output.TLS, at+".tls")
+	}
+}
+
+// applyTLSDefaults gives the defaults to the tls block of a source or an
+// output, when the file has the block.
+func applyTLSDefaults(doc *document, tls *TLS, at string) {
+	if tls != nil {
+		byDefault(doc, at+".enabled", &tls.Enabled, defaultTLSEnabled)
 	}
 }
 

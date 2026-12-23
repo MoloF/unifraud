@@ -77,8 +77,11 @@ type SASL struct {
 
 // TLS is the tls block of a Kafka source or output.
 type TLS struct {
+	// Enabled is true when the block does not set it.
 	Enabled bool
-	CAFile  string
+	// CAFile is a file of root certificates in PEM; empty means the roots of
+	// the system. The check does not open the file.
+	CAFile string
 }
 
 // Route is an item of the routes section: how records become events and

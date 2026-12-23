@@ -68,7 +68,9 @@ var (
 // opOverhead is what an operation costs in a transaction beside its key and
 // value: Badger counts 2 bytes of flags and 10 bytes for the version of the
 // key. A value that goes to the value log Badger counts as a short pointer;
-// here every value counts in full, so this size is never below its count.
+// in the size of a batch every value counts in full, so that a writer closes
+// a batch by the data it holds. The limit of a transaction is looked at with
+// the count of Badger, see Badger.transactionSize.
 const opOverhead = 12
 
 // operation is one line of a batch: a value to write or a key to delete.
@@ -134,8 +136,9 @@ func (b *Batch) Len() int {
 	return len(b.ops)
 }
 
-// Size is the size of the batch the way the limits of a transaction count it:
-// the bytes of the keys and values and a constant for each operation.
+// Size is what a writer compares with its budget: the bytes of the keys and
+// values and a constant for each operation. It is never below what the batch
+// takes in a transaction.
 func (b *Batch) Size() int64 {
 	return b.size
 }

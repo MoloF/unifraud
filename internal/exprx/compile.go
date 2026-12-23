@@ -82,8 +82,8 @@ func Compile(source string, scope Scope, features []string) (*Program, error) {
 // fields of a record and of an event are not checked: the data is arbitrary.
 //
 // A name that is not a variable of the scope does not compile, wherever it
-// stands in the expression, and that holds for the name of a function too: a
-// function is only called.
+// stands in the expression, and that holds for the name of a function and for
+// a method too: a function is only called.
 //
 // The steps are the steps of expr.Compile, made here one by one, with the
 // checks of this package between them. expr.Compile takes a check of its
@@ -120,7 +120,7 @@ func CompileUnbound(source string, scope Scope) (*Program, error) {
 	if err := checkCalledValues(text, tree, config); err != nil {
 		return nil, err
 	}
-	if err := checkFunctionNames(text, tree); err != nil {
+	if err := checkFunctionValues(text, tree); err != nil {
 		return nil, err
 	}
 	var features FeatureReads
@@ -132,12 +132,19 @@ func CompileUnbound(source string, scope Scope) (*Program, error) {
 	if err := checkBounds(text, tree, config); err != nil {
 		return nil, err
 	}
+	if err := checkServerZone(text, tree); err != nil {
+		return nil, err
+	}
+	guardStrings(tree)
 	if err := optimizer.Optimize(&tree.Node, config); err != nil {
 		return nil, compileError(text, err)
 	}
-	// The optimizer joins constant strings, and a pattern written in pieces
-	// becomes a constant only here.
+	// The optimizer joins constant strings, and a pattern or the name of a
+	// time zone written in pieces becomes a constant only here.
 	if err := patterns.check(tree); err != nil {
+		return nil, err
+	}
+	if err := checkServerZone(text, tree); err != nil {
 		return nil, err
 	}
 	program, err := compiler.Compile(tree, config)
@@ -208,64 +215,81 @@ func calleeName(call *ast.CallNode) string {
 	case *ast.IdentifierNode:
 		return callee.Value
 	case *ast.MemberNode:
-		if name, ok := callee.Property.(*ast.StringNode); ok {
-			return name.Value
-		}
+		return memberName(callee)
 	}
-	return "a value"
+	return unnamed
 }
 
-// functionCheck finds the names of functions that an expression reads as
-// values: the names that no call follows. expr-lang lets such a name through.
-// Its type check takes a name that no variable has and a function has for
-// that function, and the program then looks for a variable of that name,
-// which no scope has: the read fails on every record and every event.
+// unnamed stands in an error for a value the expression gives no name to.
+const unnamed = "a value"
+
+// memberName is the name a member is written with.
+func memberName(member *ast.MemberNode) string {
+	if name, ok := member.Property.(*ast.StringNode); ok {
+		return name.Value
+	}
+	return unnamed
+}
+
+// functionCheck finds the functions that an expression reads as values: the
+// names of functions and the methods of times and time zones that no call
+// follows.
 //
-// It walks the tree after the type check, so every name has its type. No
-// variable of a scope is a function, and a field of the data is not a name of
-// the tree, so a name with the type of a function is the name of a function.
+// expr-lang lets both through. Its type check takes a name that no variable
+// has and a function has for that function, and the program then looks for a
+// variable of that name, which no scope has: the read fails on every record
+// and every event. A method, as in date(body.at).Unix, it does read, and
+// string turns the function into its address in the memory of the process,
+// which is another one after every start.
+//
+// It walks the tree after the type check, so every node has its type. No
+// variable of a scope is a function, and a field of the data has no known
+// type, so a name and a member with the type of a function are functions.
 type functionCheck struct {
 	text string
-	// names are the names of the expression that have the type of a
-	// function, in the order of the walk.
-	names []*ast.IdentifierNode
-	// called holds the names that a call follows.
-	called map[*ast.IdentifierNode]bool
+	// functions are the names and the members of the expression that have
+	// the type of a function, in the order of the walk.
+	functions []ast.Node
+	// called holds the nodes that a call follows.
+	called map[ast.Node]bool
 }
 
-// checkFunctionNames returns the problem of the first name of a function
-// that the expression does not call, or nil.
-func checkFunctionNames(text string, tree *parser.Tree) error {
-	check := &functionCheck{text: text, called: make(map[*ast.IdentifierNode]bool)}
+// checkFunctionValues returns the problem of the first function that the
+// expression does not call, or nil.
+func checkFunctionValues(text string, tree *parser.Tree) error {
+	check := &functionCheck{text: text, called: make(map[ast.Node]bool)}
 	ast.Walk(&tree.Node, check)
 	return check.problem()
 }
 
-// Visit notes every name of a function and every call. Which of the two the
-// walk meets first does not matter: problem compares them when the walk is
-// over.
+// Visit notes every function and every call. Which of the two the walk meets
+// first does not matter: problem compares them when the walk is over.
 func (c *functionCheck) Visit(node *ast.Node) {
 	switch n := (*node).(type) {
-	case *ast.IdentifierNode:
+	case *ast.IdentifierNode, *ast.MemberNode:
 		if n.Type().Kind() == reflect.Func {
-			c.names = append(c.names, n)
+			c.functions = append(c.functions, n)
 		}
 	case *ast.CallNode:
-		if callee, ok := n.Callee.(*ast.IdentifierNode); ok {
-			c.called[callee] = true
-		}
+		c.called[n.Callee] = true
 	}
 }
 
-// problem returns the first name of a function that the expression does not
-// call, or nil.
+// problem returns the first function that the expression does not call, or
+// nil.
 func (c *functionCheck) problem() error {
-	for _, name := range c.names {
-		if c.called[name] {
+	for _, function := range c.functions {
+		if c.called[function] {
 			continue
 		}
-		line, column := position(c.text, name.Location().From)
-		return &CompileError{Line: line, Column: column, Reason: fmt.Sprintf("%s is a function, not a variable: a function can only be called", name.Value)}
+		switch n := function.(type) {
+		case *ast.IdentifierNode:
+			return errorAt(c.text, n, fmt.Sprintf("%s is a function, not a variable: a function can only be called", n.Value))
+		case *ast.MemberNode:
+			// The type of a member is known only when its name is written
+			// in the expression.
+			return errorAt(c.text, n.Property, fmt.Sprintf("%s is a method, not a field: a method can only be called", memberName(n)))
+		}
 	}
 	return nil
 }

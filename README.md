@@ -5,5 +5,5 @@ Open-source антифрод «из коробки»: ядро на Go, вход
 **Статус:** ресерч и концепция, кода пока нет. Проект на паузе с 2026-12-16.
 
 - Начать отсюда: [docs/research/README.md](docs/research/README.md). Там цели, решения, открытые вопросы и следующие шаги.
-- Исходный спек: [antifraud_architecture_spec.md](antifraud_architecture_spec.md). Его разбор: [docs/research/01-spec-review.md](docs/research/01-spec-review.md).
+- Исходный спек: [docs/research/antifraud_architecture_spec.md](docs/research/antifraud_architecture_spec.md). Его разбор: [docs/research/01-spec-review.md](docs/research/01-spec-review.md).
 - Решения об архитектуре: [docs/adr/](docs/adr/).

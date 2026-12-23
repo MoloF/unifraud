@@ -261,6 +261,31 @@ func TestApplyDefaults_smallestItems(t *testing.T) {
 	})
 }
 
+// A tls block turns TLS on unless it says otherwise, for a source and for an
+// output alike.
+func TestApplyDefaults_tls(t *testing.T) {
+	cases := []struct {
+		block string
+		want  TLS
+	}{
+		{"{}", TLS{Enabled: true}},
+		{"{ca_file: ca.pem}", TLS{Enabled: true, CAFile: "ca.pem"}},
+		{"{enabled: true}", TLS{Enabled: true}},
+		{"{enabled: false}", TLS{}},
+		{"{enabled: false, ca_file: ca.pem}", TLS{CAFile: "ca.pem"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.block, func(t *testing.T) {
+			c := withDefaults(t, "sources:\n  - {name: a, tls: "+tc.block+"}\noutputs:\n  - {name: a, tls: "+tc.block+"}\n")
+			for at, got := range map[string]*TLS{"sources[0].tls": c.Sources[0].TLS, "outputs[0].tls": c.Outputs[0].TLS} {
+				if got == nil || *got != tc.want {
+					t.Errorf("%s = %+v, want %+v", at, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // The threshold of silence of a sweep follows its period.
 func TestApplyDefaults_sweepIdleFor(t *testing.T) {
 	cases := []struct {

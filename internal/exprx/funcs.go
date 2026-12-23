@@ -8,13 +8,15 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/expr-lang/expr"
 
 	"github.com/MoloF/unifraud/internal/event"
 )
 
-// functions returns the functions the config adds to the language. The set
+// functions returns the functions the config adds to the language, and date
+// and timezone, which take the place of the ones the language has. The set
 // is closed: a new function is a change of the spec and of this file.
 //
 // The types give the type check the number of arguments and the type of the
@@ -33,6 +35,13 @@ func functions() []expr.Option {
 		expr.Function("div", div, new(func(any, any) float64)),
 		expr.Function("log1p", log1p, new(func(any) float64)),
 		expr.Function("sqrt", sqrt, new(func(any) float64)),
+		// The error of a call that fits no form is the error of the last
+		// form, so the form most calls have stands last.
+		expr.Function("date", date,
+			new(func(string, string, string) time.Time),
+			new(func(string, string) time.Time),
+			new(func(string) time.Time)),
+		expr.Function("timezone", timezone, new(func(string) *time.Location)),
 	}
 }
 

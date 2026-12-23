@@ -26,6 +26,13 @@ jobs:
       - name: go test
         run: go test -race ./...
 
+      # The race detector adds allocations of its own, so the tests that
+      # limit the allocations of the hot path skip themselves under it. This
+      # step runs every package without the detector: a new check of
+      # allocations is in it wherever it stands.
+      - name: go test, allocations
+        run: go test ./...
+
       # The spec program is not built here: a pinned version is downloaded
       # from its release and checked against the release's SHA256SUMS before
       # it is unpacked and run. A new version comes by a commit that changes

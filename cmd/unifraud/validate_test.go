@@ -320,6 +320,7 @@ sources:
   - name: main
     type: kafka
     brokers: [localhost:9092]
+    topics: [orders.created]
     sasl: {mechanism: plain, username: reader, password: "${TEST_KAFKA_PASSWORD}"}
 outputs:
   - name: hook
@@ -335,6 +336,7 @@ outputs:
 		{"accepted", head + "pipelines:\n  - {name: user-orders, entity_type: user}\n", 0},
 		{"accepted with a warning", head, 0},
 		{"problems of the check", head + "pipelines:\n  - {name: User_Orders, emit: sometimes}\n", 2},
+		{"problem beside a secret", strings.Replace(head, "mechanism: plain, username: reader", "mechanism: gssapi", 1), 2},
 		{"problem of the parse", head + "listn: 1\n", 2},
 		{"secret of a wrong type", strings.Replace(head, `"${TEST_ADMIN_TOKEN}"`, `["${TEST_ADMIN_TOKEN}"]`, 1), 2},
 		{"secret in a number", "engine:\n  max_batch: ${TEST_ADMIN_TOKEN}\n", 2},
