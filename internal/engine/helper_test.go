@@ -63,9 +63,9 @@ func receive[T any](t testing.TB, what string, from <-chan T) T {
 	}
 }
 
-// checkGoroutines fails the test when a goroutine of an engine or of a source
-// is alive after everything the test started is closed. It is called first, so
-// its check runs last.
+// checkGoroutines fails the test when a goroutine of an engine, a source, an
+// output or a client of Kafka is alive after everything the test started is
+// closed. It is called first, so its check runs last.
 func checkGoroutines(t testing.TB) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -87,14 +87,18 @@ func checkGoroutines(t testing.TB) {
 	})
 }
 
-// goroutines returns the stacks of the goroutines of engines and sources.
+// goroutines returns the stacks of the goroutines of engines, sources, outputs
+// and clients of Kafka.
 func goroutines() []string {
 	stacks := make([]byte, 4<<20)
 	stacks = stacks[:runtime.Stack(stacks, true)]
 	var found []string
 	for _, stack := range strings.Split(string(stacks), "\n\n") {
-		if strings.Contains(stack, "internal/engine.(*") || strings.Contains(stack, "internal/source.(*") {
-			found = append(found, stack)
+		for _, owner := range []string{"internal/engine.(*", "internal/engine.newSlot", "internal/source.(*", "internal/output.(*", "/kgo.(*"} {
+			if strings.Contains(stack, owner) {
+				found = append(found, stack)
+				break
+			}
 		}
 	}
 	return found
@@ -261,10 +265,29 @@ func newGate(p *probe) *gate {
 // lift lets everything through from now on.
 func (g *gate) lift() { close(g.open) }
 
+// skipStart keeps the Sync of the start of an engine, which is there whatever
+// the config says, out of the count and out of the reach of onSync. The function
+// it returns brings both back.
+func (p *probe) skipStart() (end func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	syncs, onSync := p.syncs, p.onSync
+	p.onSync = nil
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.syncs, p.onSync = syncs, onSync
+	}
+}
+
 // newEngine prepares an engine on a storage whose sources are streams of the
-// logs by the names of the sources; a source without a log reads nothing.
+// logs by the names of the sources; a source without a log reads nothing. A probe
+// counts and stops what comes after the start.
 func newEngine(t testing.TB, cfg *config.Config, s store.Store, logs map[string]*recordLog) *Engine {
 	t.Helper()
+	if p, ok := s.(*probe); ok {
+		defer p.skipStart()()
+	}
 	e, err := New(context.Background(), options(cfg, s, logs, &logBuffer{}))
 	if err != nil {
 		t.Fatalf("new engine: %v", err)

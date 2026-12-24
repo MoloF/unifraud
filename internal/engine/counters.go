@@ -6,6 +6,7 @@ import (
 
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/feature"
+	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/source"
 )
 
@@ -17,6 +18,8 @@ type Counts struct {
 	Sources   map[string]SourceCounts
 	Routes    map[string]RouteCounts
 	Pipelines map[string]PipelineCounts
+	// Outputs has the queues of the outputs as they are now.
+	Outputs map[string]output.Counts
 	// Unmatched is the number of events no pipeline took.
 	Unmatched uint64
 	// CachedStates is the number of states of keys in memory now.

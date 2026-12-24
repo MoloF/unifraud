@@ -15,8 +15,9 @@ Commands:
 
 const runUsage = `Usage: unifraud run -c <file>
 
-Starts the engine: opens the data directory, reads the sources of the config
-and takes records over HTTP. The log goes to stderr.
+Starts the engine: opens the data directory, reads the sources of the config,
+takes records over HTTP and delivers the results to the outputs of the config.
+Stdout has the messages of the outputs of the type stdout, the log goes to stderr.
 SIGHUP reads the config file again, SIGTERM and SIGINT stop the engine.
 Exit code 0 means it was stopped by a signal, 1 means it failed, 2 means the
 call or the config is wrong.

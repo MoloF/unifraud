@@ -82,6 +82,17 @@ func TestDecision_golden(t *testing.T) {
 	}
 }
 
+// TestDecision_idWithoutEvent has the decision on an entity that is silent: no
+// event and no route gave it, so the spec has an empty source for its ID.
+func TestDecision_idWithoutEvent(t *testing.T) {
+	d := smallest()
+	// The first 16 bytes of SHA-256 of "decision", "user-orders", "u-42" and an
+	// empty string through the byte 0.
+	if got, want := DecisionID(&d), "019cebab87c0-8187fda98503d404ff3a12515a6cee96"; got != want {
+		t.Errorf("ID = %s, want %s", got, want)
+	}
+}
+
 func TestDecision_id(t *testing.T) {
 	// The vector of the spec.
 	vector := Decision{Pipeline: "payments", Key: "a-10482", Time: Time{at}, Route: "withdrawal-requested", EventID: "payments.withdrawal/3/881204"}

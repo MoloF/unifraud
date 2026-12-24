@@ -192,13 +192,13 @@ func TestBatch_lateDecisions(t *testing.T) {
 func TestSparseLog_write(t *testing.T) {
 	var out logBuffer
 	now := &clock{now: time.Unix(1772529300, 0)}
-	log := newSparseLog(newLog(&out), now.Now)
+	log := NewSparseLog(newLog(&out), now.Now)
 	for range 1000 {
-		log.write(slog.LevelWarn, "first", 2)
+		log.Write(slog.LevelWarn, "first", 2)
 	}
-	log.write(slog.LevelWarn, "second", 1)
+	log.Write(slog.LevelWarn, "second", 1)
 	now.add(logEvery - time.Nanosecond)
-	log.write(slog.LevelWarn, "first", 2)
+	log.Write(slog.LevelWarn, "first", 2)
 	if got := out.lines("first"); len(got) != 1 || !strings.Contains(got[0], `"count":2`) {
 		t.Errorf("lines of the first kind: %v", got)
 	}
@@ -206,7 +206,7 @@ func TestSparseLog_write(t *testing.T) {
 		t.Errorf("lines of the second kind: %v", got)
 	}
 	now.add(time.Nanosecond)
-	log.write(slog.LevelWarn, "first", 2)
+	log.Write(slog.LevelWarn, "first", 2)
 	// 999 times 2, 2 and 2 are held back since the first line.
 	if got := out.lines("first"); len(got) != 2 || !strings.Contains(got[1], `"count":2002`) {
 		t.Errorf("lines of the first kind: %v", got)

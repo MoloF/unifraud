@@ -30,6 +30,9 @@ const (
 	// PrefixPolicy starts the keys of the overrides of policies:
 	// p/<pipeline>.
 	PrefixPolicy = "p"
+	// PrefixOutbox starts the keys of the messages that wait for an output:
+	// x/<output>/<number>.
+	PrefixOutbox = "x"
 )
 
 // partEscaper keeps "/" of the data apart from "/" of a key. "%" is escaped

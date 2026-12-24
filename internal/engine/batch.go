@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/MoloF/unifraud/internal/event"
+	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/route"
 	"github.com/MoloF/unifraud/internal/source"
 	"github.com/MoloF/unifraud/internal/store"
@@ -39,9 +40,10 @@ func (e *Engine) process(ctx context.Context, b *source.Batch) error {
 // for good.
 func (e *Engine) write(ctx context.Context, b *source.Batch) ([]source.Result, error) {
 	m := &merge{
-		engine: e, batch: b, results: make([]source.Result, 0, len(b.Records)), writes: store.NewBatch(),
+		engine: e, batch: b, results: make([]source.Result, 0, len(b.Records)),
 		hours: newHours(e.store), messages: newMessages(),
 	}
+	m.open()
 	for _, start := range b.Starts {
 		source.PutPosition(m.writes, b.Source, start)
 	}
@@ -74,6 +76,7 @@ func (e *Engine) write(ctx context.Context, b *source.Batch) ([]source.Result, e
 	if err := e.sync(ctx); err != nil {
 		return nil, err
 	}
+	e.outbox.Release()
 	e.countStates()
 	return m.results, nil
 }
@@ -85,12 +88,20 @@ type merge struct {
 	engine  *Engine
 	batch   *source.Batch
 	results []source.Result
-	// writes is the chunk that is being filled.
+	// writes is the chunk that is being filled, and queued are the messages in it
+	// for the outputs.
 	writes   *store.Batch
+	queued   *output.Writes
 	hours    *hours
 	messages *messages
 	// applied tells that a chunk of the batch is in the storage already.
 	applied bool
+}
+
+// open starts another chunk.
+func (m *merge) open() {
+	m.writes = store.NewBatch()
+	m.queued = m.engine.outbox.Writes(m.writes)
 }
 
 // add puts in what a record gave, and closes the chunk when it reaches the
@@ -139,8 +150,8 @@ func (m *merge) addJob(ctx context.Context, record int, j *job) error {
 	if !j.hasMessage() {
 		return nil
 	}
-	stored := j.verdict.rawLevel != event.LevelNone
-	if !stored && !m.batch.Takes(record) {
+	stored, emitted := j.verdict.rawLevel != event.LevelNone, j.emitted()
+	if !stored && !emitted && !m.batch.Takes(record) {
 		m.batch.Omitted(record)
 		return nil
 	}
@@ -152,6 +163,11 @@ func (m *merge) addJob(ctx context.Context, record int, j *job) error {
 		ttl := m.engine.fixed.Storage.DecisionTTL
 		m.writes.PutTTL(decisionKey(pipeline, id), message, ttl)
 		m.writes.PutTTL(decisionIndexKey(pipeline, j.key, id), nil, ttl)
+	}
+	if emitted {
+		if err := m.queued.Put(j.pipeline.decisions, id, j.event.Entity.ID, message); err != nil {
+			return err
+		}
 	}
 	m.batch.Decided(record, message)
 	return nil
@@ -168,7 +184,8 @@ func (m *merge) apply(ctx context.Context) error {
 	if err := m.engine.store.Apply(ctx, m.writes); err != nil {
 		return fmt.Errorf("write to the storage: %w", err)
 	}
-	m.writes = store.NewBatch()
+	m.queued.Applied()
+	m.open()
 	m.applied = true
 	return nil
 }

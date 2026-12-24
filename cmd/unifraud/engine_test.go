@@ -59,7 +59,7 @@ func checkGoroutines(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			left := goroutinesIn("internal/engine.", "internal/source.", "internal/store.", "main.(*server)", "/pkg/kgo.", "badger/v4.")
+			left := goroutinesIn("internal/engine.", "internal/source.", "internal/output.", "internal/store.", "main.(*server)", "/pkg/kgo.", "badger/v4.")
 			if len(left) == 0 {
 				return
 			}
@@ -169,6 +169,8 @@ type settings struct {
 	before    func(number int) error
 	beforeGet func() error
 	lookupEnv func(string) (string, bool)
+	// stdout is the standard output; nil throws away what comes.
+	stdout io.Writer
 }
 
 // startProcess runs the command with a config and waits until the server
@@ -178,6 +180,9 @@ func startProcess(t *testing.T, path string, change settings) *process {
 	p := &process{t: t, log: &logBuffer{}, stops: make(chan os.Signal, 1), reloads: make(chan os.Signal, 1), code: make(chan int, 1)}
 	if change.lookupEnv == nil {
 		change.lookupEnv = noEnv
+	}
+	if change.stdout == nil {
+		change.stdout = io.Discard
 	}
 	opened, listening := make(chan *probe, 1), make(chan string, 1)
 	sys := system{
@@ -202,7 +207,7 @@ func startProcess(t *testing.T, path string, change settings) *process {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		p.code <- runEngine([]string{"-c", path}, io.Discard, p.log, change.lookupEnv, sys)
+		p.code <- runEngine([]string{"-c", path}, change.stdout, p.log, change.lookupEnv, sys)
 	}()
 	t.Cleanup(func() {
 		select {
@@ -961,7 +966,14 @@ func TestRun_startsWithAccepted(t *testing.T) {
 		"memory of any size":         "storage: {in_memory: true, path: '', memtable_mb: 9223372036854775807, block_cache_mb: 9223372036854775807, cache_entities: 9223372036854775807}\n",
 		"most workers":               memory + "engine: {workers: 1024}\npipelines:\n  - {name: user-orders, entity_type: user}\n",
 		"batches of any size":        memory + "engine: {max_batch: 9223372036854775807, linger: 0, watchdog: 0}\n" + kafka("topics: [a]"),
-		"lifetimes of any length":    "storage: {path: " + t.TempDir() + ", memtable_mb: 8, block_cache_mb: 8, decision_ttl: 106751d, dlq_ttl: 106751d, gc_every: 0}\n",
+		"outputs of any size": memory + `outputs:
+  - {name: topic, type: kafka, brokers: ['127.0.0.1:1'], topic: ` + long + `, batch: 9223372036854775807, timeout: 1ns, retry: {min: 1ns, max: 106751d, jitter: 0.99}}
+  - {name: topic-2, type: kafka, brokers: ['::1'], topic: a, batch: 1, timeout: 106751d, retry: {min: 106751d, max: 106751d, jitter: 0}}
+  - {name: hook, type: webhook, url: 'http://127.0.0.1:1/a?b=c', batch: 9223372036854775807, timeout: 106751d}
+  - {name: file, type: file, path: ` + t.TempDir() + `/none/a.jsonl, timeout: 1ns}
+  - {name: out, type: stdout}
+`,
+		"lifetimes of any length": "storage: {path: " + t.TempDir() + ", memtable_mb: 8, block_cache_mb: 8, decision_ttl: 106751d, dlq_ttl: 106751d, gc_every: 0}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, text)
