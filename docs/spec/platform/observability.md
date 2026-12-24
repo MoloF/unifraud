@@ -1,6 +1,6 @@
 ---
 id: MEC-OBSERVABILITY
-rev: 3
+rev: 4
 class: canon
 tier: 2
 title: "Наблюдаемость и soak"
@@ -25,7 +25,7 @@ links:
 | `unifraud_records_unrouted_total` | счётчик | `source` | Записи, пропущенные без результата: не подошёл ни один маршрут, ни одно `when` не истинно или тело записи пустое (MEC-ROUTES) |
 | `unifraud_dlq_records_total` | счётчик | `source` | Записи, ушедшие в DLQ: не привелись к конверту или дали результатов больше предела одной записи (MEC-ROUTES) |
 | `unifraud_dlq_copy_errors_total` | счётчик | `source` | Неудачные отправки копий записей DLQ в `dlq_topic` (MEC-SOURCES) |
-| `unifraud_source_offset_resets_total` | счётчик | `source` | Сохранённый offset оказался вне диапазона партиции: чтение начато с самой ранней доступной записи (MEC-SOURCES) |
+| `unifraud_source_offset_resets_total` | счётчик | `source` | Сбросы позиции партиции: сохранённый offset вне её журнала, топик пересоздан или журнал усечён (MEC-SOURCES) |
 | `unifraud_source_lag_records` | датчик | `source` | Lag источника: сколько записей ещё не обработано |
 | `unifraud_source_lag_seconds` | датчик | `source` | Возраст lag: сколько секунд ждёт самая старая необработанная запись; 0 без lag |
 | `unifraud_route_events_total` | счётчик | `route` | События, которые дал маршрут |
