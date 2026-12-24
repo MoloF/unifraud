@@ -295,7 +295,7 @@ func TestRead_oneProblem(t *testing.T) {
 		},
 		{
 			name:   "unknown sasl mechanism of an output",
-			text:   "outputs:\n  - name: a\n    type: kafka\n    sasl: {mechanism: gssapi, username: u, password: p}\n",
+			text:   "outputs:\n  - name: a\n    type: kafka\n    brokers: [b:9092]\n    topic: t\n    sasl: {mechanism: gssapi, username: u, password: p}\n",
 			key:    "outputs[0].sasl.mechanism",
 			reason: `unknown value "gssapi"`,
 		},
@@ -875,20 +875,101 @@ func TestRead_valueOfVariableInQuotes(t *testing.T) {
 	}
 }
 
-// What the check leaves to the mechanism of the section of outputs: a rule that
-// ties several of its keys together passes here.
-func TestRead_rulesOfMechanismsAreNotChecked(t *testing.T) {
+// The rules of an output, each broken alone, and the edges that still pass. A
+// problem never quotes the addresses and the secrets: they may come from the
+// environment.
+func TestValidate_outputs(t *testing.T) {
+	const secret = "s3cr3t-value"
+	kafka := func(keys string) string {
+		return "{name: out, type: kafka, topic: results, brokers: [b:9092]" + keys + "}"
+	}
+	stdout := func(keys string) string { return "{name: out, type: stdout" + keys + "}" }
+	webhook := func(address string) string { return "{name: out, type: webhook, url: '" + address + "'}" }
+	brokers := func(list string) string { return "{name: out, type: kafka, topic: results, brokers: " + list + "}" }
 	cases := []struct {
-		name string
-		text string
+		name   string
+		output string
+		// key is empty for an output that is right.
+		key    string
+		reason string
 	}{
-		{"kafka output without a topic", "outputs:\n  - {name: out, type: kafka}\n"},
-		{"unknown kind of a reason", "outputs:\n  - {name: out, type: stdout, kinds: [nosuch]}\n"},
+		{"no name", "{type: stdout}", "name", "is required"},
+		{"no type", "{name: out}", "type", "is required: one of kafka, webhook, file, stdout"},
+		{"unknown type", "{name: out, type: email}", "type", "unknown value"},
+
+		{"kafka", kafka(""), "", ""},
+		{"no brokers", "{name: out, type: kafka, topic: results}", "brokers", "is required"},
+		{"empty list of brokers", brokers("[]"), "brokers", "is required"},
+		{"empty address of a broker", brokers("[b:9092, '']"), "brokers[1]", "is empty"},
+		{"two addresses in one item", brokers("['" + secret + ":1,b:2']"), "brokers[0]", "holds a comma"},
+		{"address without its closing bracket", brokers("['[" + secret + "']"), "brokers[0]", "closing bracket"},
+		{"port of a broker is 0", brokers("['" + secret + ":0']"), "brokers[0]", "the port is not a number from 1 to 65535"},
+		{"port of a broker is too large", brokers("['" + secret + ":65536']"), "brokers[0]", "the port is not a number from 1 to 65535"},
+		{"no topic", "{name: out, type: kafka, brokers: [b:9092]}", "topic", "is required"},
+		{"longest topic", "{name: out, type: kafka, brokers: [b:9092], topic: " + strings.Repeat("t", 249) + "}", "", ""},
+		{"topic too long", "{name: out, type: kafka, brokers: [b:9092], topic: " + strings.Repeat("t", 250) + "}", "topic", "too long: it takes 250 bytes, the limit is 249"},
+		{"sasl", kafka(", sasl: {mechanism: plain, username: u, password: p}"), "", ""},
+		{"unknown mechanism", kafka(", sasl: {mechanism: gssapi, username: u, password: p}"), "sasl.mechanism", "unknown value"},
+		{"no mechanism", kafka(", sasl: {username: u, password: " + secret + "}"), "sasl.mechanism", "is required"},
+		{"no username", kafka(", sasl: {mechanism: plain, password: " + secret + "}"), "sasl.username", "is required"},
+		{"empty username", kafka(", sasl: {mechanism: plain, username: '', password: " + secret + "}"), "sasl.username", "is required"},
+		{"no password", kafka(", sasl: {mechanism: plain, username: u}"), "sasl.password", "is required"},
+		{"empty password", kafka(", sasl: {mechanism: plain, username: u, password: ''}"), "sasl.password", "is required"},
+
+		{"webhook", webhook("https://example.com:8443/hook?token=1"), "", ""},
+		{"webhook to an IPv6 address", webhook("http://[::1]:8080/"), "", ""},
+		{"webhook with an empty secret", "{name: out, type: webhook, url: 'http://example.com', secret: ''}", "", ""},
+		{"no url", "{name: out, type: webhook}", "url", "is required"},
+		{"url that does not parse", webhook("http://example.com/%zz" + secret), "url", "is not a URL"},
+		{"url without a scheme", webhook("example.com/" + secret), "url", "neither http nor https"},
+		{"url of another scheme", webhook("ftp://example.com/" + secret), "url", "neither http nor https"},
+		{"url without a host", webhook("http:///" + secret), "url", "has no host"},
+		{"url with a port only", webhook("http://:8080/" + secret), "url", "has no host"},
+
+		{"file", "{name: out, type: file, path: out.jsonl}", "", ""},
+		{"no path", "{name: out, type: file}", "path", "is required"},
+		{"keys of other types have no effect", "{name: out, type: stdout, url: '::', topic: '', brokers: [''], path: '', sasl: {mechanism: x}}", "", ""},
+
+		{"every kind", stdout(", kinds: [decision, case, verdict]"), "", ""},
+		{"unknown kind", stdout(", kinds: [decision, event]"), "kinds[1]", "unknown value \"event\": expected one of decision, case, verdict"},
+		{"known pipeline", stdout(", pipelines: [a]"), "", ""},
+		{"unknown pipeline", stdout(", pipelines: [a, b]"), "pipelines[1]", "unknown pipeline \"b\""},
+
+		{"smallest batch", stdout(", batch: 1"), "", ""},
+		{"no batch", stdout(", batch: 0"), "batch", "expected 1 or more"},
+		{"shortest timeout", stdout(", timeout: 1ns"), "", ""},
+		{"no timeout", stdout(", timeout: 0"), "timeout", "expected more than 0"},
+		{"timeout that does not read", stdout(", timeout: 5sec"), "timeout", "the units are"},
+		{"no pause after a failure", stdout(", retry: {min: 0}"), "retry.min", "expected more than 0"},
+		{"one pause", stdout(", retry: {min: 5s, max: 5s}"), "", ""},
+		{"pauses the other way round", stdout(", retry: {min: 6s, max: 5s}"), "retry.min", "expected no more than retry.max"},
+		{"shortest pause over the default longest one", stdout(", retry: {min: 6m}"), "retry.min", "expected no more than retry.max"},
+		{"longest pause that does not read", stdout(", retry: {min: 6m, max: 5sec}"), "retry.max", "the units are"},
+		{"no jitter", stdout(", retry: {jitter: 0}"), "", ""},
+		{"jitter below 0", stdout(", retry: {jitter: -0.1}"), "retry.jitter", "expected 0 or more and less than 1"},
+		{"jitter of 1", stdout(", retry: {jitter: 1}"), "retry.jitter", "expected 0 or more and less than 1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, problems := read([]byte(tc.text), lookup(nil)); len(problems) > 0 {
-				t.Errorf("read: %+v", problems)
+			text := "pipelines:\n  - {name: a, entity_type: user}\noutputs:\n  - " + tc.output + "\n"
+			_, _, problems := read([]byte(text), lookup(nil))
+			if tc.key == "" {
+				if len(problems) > 0 {
+					t.Errorf("read: %+v", problems)
+				}
+				return
+			}
+			if len(problems) != 1 {
+				t.Fatalf("read gave %d problems, want 1: %+v", len(problems), problems)
+			}
+			if want := "outputs[0]." + tc.key; problems[0].Key != want {
+				t.Errorf("key = %q, want %q", problems[0].Key, want)
+			}
+			if !strings.Contains(problems[0].Reason, tc.reason) {
+				t.Errorf("reason = %q, want it to contain %q", problems[0].Reason, tc.reason)
+			}
+			if strings.Contains(problems[0].Reason, secret) {
+				t.Errorf("the reason quotes the value: %q", problems[0].Reason)
 			}
 		})
 	}

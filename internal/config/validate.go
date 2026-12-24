@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -58,8 +59,21 @@ var (
 	ruleLevels     = ruleLevelNames()
 	algorithms     = []string{"auto", "iforest", "gbdt", "remote", "none"}
 	modes          = modeNames()
-	emits          = []string{"flagged", "all"}
-	outputTypes    = []string{"kafka", "webhook", "file", "stdout"}
+	emits          = []string{"flagged", EmitAll}
+	outputTypes    = []string{OutputKafka, OutputWebhook, OutputFile, OutputStdout}
+	// messageKinds are the kinds a filter of an output may name.
+	messageKinds = []string{"decision", "case", "verdict"}
+)
+
+// EmitAll is the value of emit that sends out every decision of a pipeline.
+const EmitAll = "all"
+
+// The types of an output.
+const (
+	OutputKafka   = "kafka"
+	OutputWebhook = "webhook"
+	OutputFile    = "file"
+	OutputStdout  = "stdout"
 )
 
 // ruleLevelNames are the levels a rule may ask of a decision: every level but
@@ -184,9 +198,8 @@ type fieldOutcome struct {
 // compilation of every expression in its scope and the definitions of
 // features.
 //
-// Sources, routes and pipelines are checked in full here, with the rules that
-// tie their keys together. The rules that tie together the keys of an output
-// belong to the mechanism of that section and are not here.
+// The rules that tie the keys of an item together are here too: what passes is
+// what the engine starts with.
 func validate(doc *document) []Problem {
 	v := newValidator(doc)
 	v.problems = append(v.problems, doc.unread...)
@@ -263,15 +276,7 @@ func (v *validator) sources(sources []Source, routes []Route) {
 			v.add(at+".name", fmt.Sprintf("%q is the name of the built-in HTTP intake", builtinSourceName))
 		}
 		v.requiredOneOf(at+".type", source.Type, sourceTypes)
-		if len(source.Brokers) == 0 {
-			v.add(at+".brokers", "is required: a list of broker addresses")
-		}
-		v.noneEmpty(at+".brokers", source.Brokers)
-		for j, address := range source.Brokers {
-			if reason := brokerProblem(address); reason != "" {
-				v.add(fmt.Sprintf("%s.brokers[%d]", at, j), reason)
-			}
-		}
+		v.brokers(at+".brokers", source.Brokers)
 		if source.Group == "" {
 			v.add(at+".group", "is empty")
 		}
@@ -281,6 +286,19 @@ func (v *validator) sources(sources []Source, routes []Route) {
 		v.oneOf(at+".start", source.Start, sourceStarts)
 		v.sasl(at+".sasl", source.SASL)
 		v.subscription(at, source, routes)
+	}
+}
+
+// brokers checks the addresses of the brokers of a source or an output.
+func (v *validator) brokers(at string, brokers []string) {
+	if len(brokers) == 0 {
+		v.add(at, "is required: a list of broker addresses")
+	}
+	v.noneEmpty(at, brokers)
+	for i, address := range brokers {
+		if reason := brokerProblem(address); reason != "" {
+			v.add(fmt.Sprintf("%s[%d]", at, i), reason)
+		}
 	}
 }
 
@@ -716,13 +734,78 @@ func (v *validator) outputs(outputs []Output, pipelines []Pipeline) {
 		at := fmt.Sprintf("outputs[%d]", i)
 		v.name(at, output.Name, namePattern, NamePattern, names)
 		v.requiredOneOf(at+".type", output.Type, outputTypes)
+		v.destination(at, output)
+		for j, kind := range output.Kinds {
+			v.oneOf(fmt.Sprintf("%s.kinds[%d]", at, j), kind, messageKinds)
+		}
 		for j, pipeline := range output.Pipelines {
 			if !known[pipeline] {
 				v.add(fmt.Sprintf("%s.pipelines[%d]", at, j), fmt.Sprintf("unknown pipeline %q", pipeline))
 			}
 		}
-		v.sasl(at+".sasl", output.SASL)
+		v.delivery(at, output)
 	}
+}
+
+// destination checks the keys that belong to the type of an output. The keys
+// of another type have no effect and are not looked at.
+func (v *validator) destination(at string, output *Output) {
+	switch output.Type {
+	case OutputKafka:
+		v.brokers(at+".brokers", output.Brokers)
+		if output.Topic == "" {
+			v.add(at+".topic", "is required")
+		}
+		v.atMost(at+".topic", len(output.Topic), maxTopicSize)
+		v.sasl(at+".sasl", output.SASL)
+	case OutputWebhook:
+		if reason := urlProblem(output.URL); reason != "" {
+			v.add(at+".url", reason)
+		}
+	case OutputFile:
+		if output.Path == "" {
+			v.add(at+".path", "is required")
+		}
+	}
+}
+
+// delivery checks the numbers the relay of an output works by.
+func (v *validator) delivery(at string, output *Output) {
+	v.positive(at+".batch", output.Batch)
+	if key := at + ".timeout"; !v.unread[key] && output.Timeout <= 0 {
+		v.add(key, "out of range: expected more than 0")
+	}
+	shortest, longest := at+".retry.min", at+".retry.max"
+	switch {
+	case v.unread[shortest]:
+	case output.Retry.Min <= 0:
+		v.add(shortest, "out of range: expected more than 0, or an output that is down would be tried without a pause")
+	case !v.unread[longest] && output.Retry.Min > output.Retry.Max:
+		v.add(shortest, "out of range: expected no more than retry.max")
+	}
+	// Written so that a number that is not a number does not pass.
+	if jitter := output.Retry.Jitter; !(jitter >= 0 && jitter < 1) {
+		v.add(at+".retry.jitter", "out of range: expected 0 or more and less than 1")
+	}
+}
+
+// urlProblem returns what is wrong with the address of a webhook, or an empty
+// string. The reason does not quote the address: it may hold a token, and the
+// error of url.Parse cites it.
+func urlProblem(address string) string {
+	if address == "" {
+		return "is required"
+	}
+	parsed, err := url.Parse(address)
+	switch {
+	case err != nil:
+		return "is not a URL"
+	case parsed.Scheme != "http" && parsed.Scheme != "https":
+		return "the scheme is neither http nor https"
+	case parsed.Hostname() == "":
+		return "has no host"
+	}
+	return ""
 }
 
 // name checks the name of the item at a path: it is set, it follows the

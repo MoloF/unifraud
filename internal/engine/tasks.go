@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/MoloF/unifraud/internal/config"
+	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/rule"
 	"github.com/MoloF/unifraud/internal/source"
 	"github.com/MoloF/unifraud/internal/store"
@@ -19,7 +20,7 @@ import (
 type task struct {
 	// run does the work. refused means that nothing is changed and the loop
 	// goes on, fatal that the process must end: the storage has failed.
-	// reading is the context of the sources the task starts.
+	// reading is the context of the sources and the relays the task starts.
 	run func(ctx, reading context.Context) (refused, fatal error)
 	// answer takes one of the two; it has a place to lie in.
 	answer chan error
@@ -127,7 +128,9 @@ func (e *Engine) pipelineOf(name string) (*pipeline, error) {
 // a new start: a config that changes them is refused.
 //
 // A source whose description is changed is stopped, and another one goes on
-// from its position. The HTTP intake stays.
+// from its position. The HTTP intake stays. The same is with an output: another
+// relay goes on with its queue. A change of its filters alone acts on the new
+// messages, and the relay stays.
 func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
 	select {
 	case e.reloading <- struct{}{}:
@@ -149,6 +152,10 @@ func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	relays, err := e.prepareRelays(cfg.Outputs, e.outputs)
+	if err != nil {
+		return err
+	}
 	err = e.do(ctx, func(ctx, reading context.Context) (refused, fatal error) {
 		err := e.join(ctx, next)
 		if errors.Is(err, store.ErrGet) {
@@ -159,12 +166,13 @@ func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
 		}
 		e.install(next)
 		e.switchSources(reading, feeds, sources)
+		e.switchRelays(reading, cfg.Outputs, relays)
 		return nil, nil
 	})
 	if err != nil {
 		return err
 	}
-	e.feeds = feeds
+	e.feeds, e.outputs = feeds, cfg.Outputs
 	return nil
 }
 
@@ -227,21 +235,52 @@ func (e *Engine) prepareSources(cfg *config.Config, working map[string]feed) (fe
 }
 
 // switchSources stops the sources that are not in feeds or have another one,
-// and starts the new ones. It waits for none of them: a silent broker would
-// hold the whole input.
+// and starts the new ones.
 func (e *Engine) switchSources(reading context.Context, feeds map[string]feed, sources []source.Source) {
-	for name, last := range e.slots {
-		_, stays := feeds[name]
-		if !stays || slices.ContainsFunc(sources, func(s source.Source) bool { return s.Name() == name }) {
-			last.cancel()
-		}
-		// The slot of a name that is gone is kept until it ends: the name
-		// may come back meanwhile.
-		if !stays && last.ended() {
-			delete(e.slots, name)
-		}
-	}
+	retire(e.slots,
+		func(name string) bool { _, ok := feeds[name]; return ok },
+		func(name string) bool {
+			return slices.ContainsFunc(sources, func(s source.Source) bool { return s.Name() == name })
+		})
 	for _, next := range sources {
-		e.slots[next.Name()] = e.start(reading, next, e.slots[next.Name()])
+		e.slots[next.Name()] = e.startSource(reading, next, e.slots[next.Name()])
+	}
+}
+
+// prepareRelays makes the relays of the outputs that are not at work with the
+// same description. The filters are not the business of a relay.
+func (e *Engine) prepareRelays(outputs, working []config.Output) ([]*output.Relay, error) {
+	var relays []*output.Relay
+	for i := range outputs {
+		if slices.ContainsFunc(working, func(old config.Output) bool { return sameDelivery(old, outputs[i]) }) {
+			continue
+		}
+		prepared, err := e.outbox.NewRelay(&outputs[i])
+		if err != nil {
+			return nil, err
+		}
+		relays = append(relays, prepared)
+	}
+	return relays, nil
+}
+
+func sameDelivery(a, b config.Output) bool {
+	a.Kinds, a.Pipelines = b.Kinds, b.Pipelines
+	return reflect.DeepEqual(a, b)
+}
+
+// switchRelays stops the relays of the outputs that are gone or changed, and
+// starts the new ones. The loop waits for none of them: an attempt lasts up to
+// the timeout of its output.
+func (e *Engine) switchRelays(reading context.Context, outputs []config.Output, relays []*output.Relay) {
+	retire(e.relays,
+		func(name string) bool {
+			return slices.ContainsFunc(outputs, func(o config.Output) bool { return o.Name == name })
+		},
+		func(name string) bool {
+			return slices.ContainsFunc(relays, func(r *output.Relay) bool { return r.Name() == name })
+		})
+	for _, next := range relays {
+		e.relays[next.Name()] = e.startRelay(reading, next, e.relays[next.Name()])
 	}
 }

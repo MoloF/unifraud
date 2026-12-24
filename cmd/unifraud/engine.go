@@ -32,7 +32,9 @@ const (
 type system struct {
 	// notify returns the signals to stop the process and to reload its
 	// config, and what turns them off. They come apart: a full channel drops
-	// a signal, and a reload that waits must not cost a stop.
+	// a signal, and a reload that waits must not cost a stop. A write to a
+	// standard output that nobody reads any more is an error from then on and no
+	// end of the process.
 	notify    func() (stops, reloads <-chan os.Signal, off func())
 	openStore func(settings config.Storage, log *slog.Logger) (store.Store, error)
 	listen    func(address string) (net.Listener, error)
@@ -44,9 +46,11 @@ func realSystem() system {
 			stop, reload := make(chan os.Signal, 1), make(chan os.Signal, 1)
 			signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 			signal.Notify(reload, syscall.SIGHUP)
+			signal.Ignore(syscall.SIGPIPE)
 			return stop, reload, func() {
 				signal.Stop(stop)
 				signal.Stop(reload)
+				signal.Reset(syscall.SIGPIPE)
 			}
 		},
 		openStore: openStore,
@@ -89,12 +93,13 @@ func runEngine(args []string, stdout io.Writer, stderr io.Writer, lookupEnv func
 		return exitUsage
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	redirectStandardLog(log)
 	logWarnings(log, warnings)
 
 	// A signal that comes during the start waits for its end.
 	stops, reloads, turnOff := sys.notify()
 	defer turnOff()
-	s := &server{log: log, reload: func(ctx context.Context, e *engine.Engine) error {
+	s := &server{log: log, stdout: stdout, reload: func(ctx context.Context, e *engine.Engine) error {
 		cfg, warnings, err := config.Load(*path, lookupEnv)
 		if err != nil {
 			return err
@@ -119,6 +124,9 @@ func logWarnings(log *slog.Logger, warnings []string) {
 // server is a running engine with its HTTP server.
 type server struct {
 	log *slog.Logger
+	// stdout takes the messages of the outputs of the type stdout and nothing
+	// else.
+	stdout io.Writer
 	// reload reads the config again and gives it to the engine.
 	reload func(ctx context.Context, e *engine.Engine) error
 }
@@ -135,7 +143,7 @@ func (s *server) run(cfg *config.Config, stops, reloads <-chan os.Signal, sys sy
 	// The storage closes last: by then nobody works with it.
 	defer func() { err = errors.Join(err, storage.Close()) }()
 
-	e, err := engine.New(ctx, engine.Options{Config: cfg, Store: storage, Log: s.log, Now: time.Now})
+	e, err := engine.New(ctx, engine.Options{Config: cfg, Store: storage, Stdout: s.stdout, Log: s.log, Now: time.Now})
 	if err != nil {
 		return err
 	}

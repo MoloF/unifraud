@@ -286,7 +286,7 @@ func TestNewKafka_error(t *testing.T) {
 // TestNewKafka_tlsOff checks that a block with enabled: false neither turns TLS
 // on nor reads its file.
 func TestNewKafka_tlsOff(t *testing.T) {
-	options, err := connection(&config.Source{Brokers: []string{"127.0.0.1:1"}, TLS: &config.TLS{CAFile: "none.pem"}}, nil)
+	options, err := Connection([]string{"127.0.0.1:1"}, nil, &config.TLS{CAFile: "none.pem"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/MoloF/unifraud/internal/config"
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/exprx"
+	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/route"
 	"github.com/MoloF/unifraud/internal/rule"
 	"github.com/MoloF/unifraud/internal/state"
@@ -68,6 +69,9 @@ type pipeline struct {
 	policy       policy
 
 	cache *state.Cache
+	// decisions are the queues of the outputs that take the decisions of the
+	// pipeline.
+	decisions output.Targets
 }
 
 func newPipeline(file *config.Pipeline) (*pipeline, error) {
@@ -222,7 +226,9 @@ func (e *Engine) install(next *setup) {
 		} else {
 			p.cache = state.NewCache(p.state, e.store, e.workers, e.fixed.Storage.CacheEntities)
 		}
+		p.decisions = e.outbox.Targets(next.config.Outputs, output.KindDecision, p.file.Name)
 	}
+	e.outbox.Follow(next.config.Outputs)
 	e.setup = next
 	e.counters.follow(next)
 	e.countStates()

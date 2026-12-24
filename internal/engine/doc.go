@@ -7,5 +7,9 @@
 // what they found and write nothing. The loop puts it together in the order of
 // the records, so the number of workers changes no byte of the storage.
 //
-// Spec: MEC-BATCH-LOOP, MEC-PIPELINE, MEC-POLICY, MEC-DECISION, ADR-100003, ADR-100004.
+// A decision goes into the queues of the outputs in the same transaction. The
+// relays, one for an output, take it from there; the loop waits for none of them.
+//
+// Spec: MEC-BATCH-LOOP, MEC-PIPELINE, MEC-POLICY, MEC-DECISION, MEC-OUTBOX,
+// ADR-100003, ADR-100004, ADR-100005.
 package engine

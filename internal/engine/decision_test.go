@@ -160,7 +160,7 @@ func TestDecide(t *testing.T) {
 			want.Entity = output.Entity{Type: "user", ID: "u1"}
 			want.Time, want.EventID, want.EventType = output.Time{Time: start}, "o9", "orders.created"
 			want.Features = map[string]float64{"orders_1h": 1}
-			want.SchemaHash, want.Models = p.schemaHash, []struct{}{}
+			want.SchemaHash, want.Models = p.schemaHash, []output.Model{}
 			// The route is in the ID and not in the message.
 			want.Route = "orders"
 			want.ID, want.Route = output.DecisionID(&want), ""

@@ -62,7 +62,7 @@ type base struct {
 	name     string
 	store    store.Store
 	maxBatch int
-	log      *sparseLog
+	log      *SparseLog
 	now      func() time.Time
 
 	skipped    atomic.Uint64
@@ -75,7 +75,7 @@ func (b *base) init(name string, options Options) {
 	b.name = name
 	b.store = options.Store
 	b.maxBatch = options.MaxBatch
-	b.log = newSparseLog(options.Log.With(slog.String("source", name)), options.Now)
+	b.log = NewSparseLog(options.Log.With(slog.String("source", name)), options.Now)
 	b.now = options.Now
 }
 
@@ -116,7 +116,7 @@ func (b *base) count(records []event.Record, results []Result) {
 	}
 	b.dlq.Add(uint64(failed))
 	record := &records[first]
-	b.log.write(slog.LevelWarn, "records went to the DLQ", failed,
+	b.log.Write(slog.LevelWarn, "records went to the DLQ", failed,
 		slog.Any("first", results[first].Err),
 		slog.String("topic", record.Topic),
 		slog.Int("partition", int(record.Partition)),

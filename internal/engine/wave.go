@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/MoloF/unifraud/internal/config"
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/feature"
 	"github.com/MoloF/unifraud/internal/route"
@@ -64,9 +65,16 @@ type job struct {
 }
 
 // hasMessage tells whether the decision goes further than the counters: to the
-// storage or to the request that waits for it.
+// storage, to the outputs or to the request that waits for it.
 func (j *job) hasMessage() bool {
-	return j.decided && (j.verdict.rawLevel != event.LevelNone || j.wanted)
+	return j.decided && (j.verdict.rawLevel != event.LevelNone || j.wanted || j.emitted())
+}
+
+// emitted tells whether the decision goes to the outputs. The level counts as the
+// mode has capped it: a pipeline that is not trusted yet keeps silent, unless it
+// is told to send everything.
+func (j *job) emitted() bool {
+	return len(j.pipeline.decisions) > 0 && (j.verdict.level != event.LevelNone || j.pipeline.file.Emit == config.EmitAll)
 }
 
 // wave processes the next records of a batch, from the one at from on, and

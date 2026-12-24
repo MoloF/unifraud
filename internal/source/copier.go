@@ -113,7 +113,7 @@ func (c *copier) sent(copied *kgo.Record, err error) {
 		return
 	}
 	c.source.copyErrors.Add(1)
-	c.source.log.write(slog.LevelWarn, "copies of DLQ records are not sent", 1,
+	c.source.log.Write(slog.LevelWarn, "copies of DLQ records are not sent", 1,
 		slog.String("dlq_topic", c.topic), slog.String("error", err.Error()))
 }
 

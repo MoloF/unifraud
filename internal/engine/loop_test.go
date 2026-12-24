@@ -13,6 +13,7 @@ import (
 
 	"github.com/MoloF/unifraud/internal/config"
 	"github.com/MoloF/unifraud/internal/event"
+	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/source"
 	"github.com/MoloF/unifraud/internal/store"
 )
@@ -480,6 +481,7 @@ pipelines:
 				Decisions: map[event.Level]uint64{"none": 2, "flag": 0, "act": 0},
 			},
 		},
+		Outputs:      map[string]output.Counts{},
 		Unmatched:    1,
 		CachedStates: 2,
 	}

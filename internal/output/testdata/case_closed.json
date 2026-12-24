@@ -1,0 +1,1 @@
+{"id":"019cebcbd8b8-dfafad87602e2aac01d0067bb4f12791","kind":"case","pipeline":"user-orders","entity":{"type":"user","id":"u-42"},"key":"u-42","time":"2026-03-14T10:02:11.000Z","case_id":"c-000184","state":"closed","score":0,"decisions":3,"reasons":[],"features":{},"opened_at":"2026-03-14T09:26:53.120Z","closed_at":"2026-03-14T10:02:11.000Z","status":"dismissed"}

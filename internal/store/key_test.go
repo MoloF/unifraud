@@ -45,6 +45,7 @@ func TestKey_prefixesOfKinds(t *testing.T) {
 		string(Key(PrefixOverlay, "user-orders")):                   "r/user-orders",
 		string(Key(PrefixOverlayHistory, "user-orders", "7")):       "rh/user-orders/7",
 		string(Key(PrefixPolicy, "user-orders")):                    "p/user-orders",
+		string(Key(PrefixOutbox, "results", "42")):                  "x/results/42",
 	}
 	for got, key := range want {
 		if got != key {

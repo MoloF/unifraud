@@ -93,7 +93,7 @@ func openSession(source *Kafka) (*session, error) {
 // for a broker is cut off after closeTimeout.
 func (s *session) close() {
 	timer := time.AfterFunc(s.source.closeTimeout, func() {
-		s.source.log.write(slog.LevelError, "the client did not close in time and is cut off", 1)
+		s.source.log.Write(slog.LevelError, "the client did not close in time and is cut off", 1)
 		s.cancel()
 	})
 	defer timer.Stop()
@@ -202,7 +202,7 @@ func (s *session) checkErrors(fetches kgo.Fetches) (lost, failed bool) {
 		default:
 			failed = true
 		}
-		s.source.log.write(slog.LevelWarn, "reading failed", 1,
+		s.source.log.Write(slog.LevelWarn, "reading failed", 1,
 			slog.String("topic", topic), slog.Int("partition", int(number)), slog.String("error", err.Error()))
 	})
 	return lost, failed
@@ -221,7 +221,7 @@ func (s *session) newRecords(fetches kgo.Fetches) []event.Record {
 			// know the epoch of the position, and gives no error. What it
 			// reads there is written already or stands in the place of
 			// records the brokers lost; the offset does not tell which.
-			s.source.log.write(slog.LevelWarn, "records before the position are dropped", 1,
+			s.source.log.Write(slog.LevelWarn, "records before the position are dropped", 1,
 				slog.String("topic", r.Topic), slog.Int("partition", int(r.Partition)),
 				slog.Int64("position", next), slog.Int64("offset", r.Offset))
 			return
