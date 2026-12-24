@@ -1,6 +1,6 @@
 ---
 id: MEC-REPOSITORY
-rev: 8
+rev: 9
 class: canon
 tier: 2
 title: "Репозиторий"
@@ -40,7 +40,7 @@ local/                  конфиги под настоящие трубы; к�
 | `internal/event` | Базовые типы потока: запись, событие, сущность, лейбл, уровень, режим | MEC-ENVELOPE, MEC-GLOSSARY |
 | `internal/exprx` | Выражения: обёртка над expr-lang, области видимости, функции, компиляция с проверкой имён и типов | MEC-EXPRESSIONS |
 | `internal/route` | Маршруты: запись → события и лейблы, маппинг полей, `foreach` | MEC-ROUTES |
-| `internal/source` | Источники: потребитель Kafka и HTTP-приём | MEC-SOURCES |
+| `internal/source` | Источники: потребитель Kafka и HTTP-приём; подключение к Kafka — `sasl`, `tls`, лог клиента, — общее с выходом | MEC-SOURCES |
 | `internal/feature` | Признаки: определения, окна, агрегации, схема признаков и её хэш | MEC-WINDOWS, MEC-AGGREGATIONS, MEC-FEATURE-SCHEMA |
 | `internal/state` | Состояние сущности: двоичный кодек, кольца истории и дедупликации, кэш декодированных состояний | MEC-ENTITY-STATE |
 | `internal/store` | Хранилище: интерфейс KV, реализации на Badger и в памяти, раскладка ключей, запись и строгое чтение значений JSON | MEC-STORE |
@@ -53,7 +53,7 @@ local/                  конфиги под настоящие трубы; к�
 | `internal/review` | Кейсы и вердикты | MEC-CASES |
 | `internal/label` | Лейблы: журнал и действующее значение | MEC-LABELS |
 | `internal/suggest` | Предложения: правило, продвижение модели, порог | MEC-SUGGESTIONS |
-| `internal/output` | Выходы: сообщения наружу — объект, стабильный ID, сериализация, — outbox, релеи Kafka, webhook, файла и stdout. Решение считает `engine`; он импортирует `output`, обратного импорта нет | MEC-MESSAGES, MEC-OUTBOX, MEC-OUTPUTS |
+| `internal/output` | Выходы: сообщения наружу — объект, стабильный ID, сериализация, — outbox, релеи Kafka, webhook, файла и stdout. Решение считает `engine`; он импортирует `output`, обратного импорта нет. Подключение к Kafka `output` берёт у `source`; `source` его не импортирует | MEC-MESSAGES, MEC-OUTBOX, MEC-OUTPUTS |
 | `internal/api` | HTTP-сервер: REST `/api/v1`, авторизация, пробы, `/metrics` | MEC-API |
 | `internal/web` | Дашборд: статические файлы, встроенные в бинарник через `go:embed` | MEC-DASHBOARD |
 | `internal/gen` | Демо-генератор: сценарии и отправка сообщений | MEC-DEMO |
