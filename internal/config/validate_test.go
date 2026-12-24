@@ -93,25 +93,25 @@ func TestRead_oneProblem(t *testing.T) {
 		},
 		{
 			name:   "repeated route name",
-			text:   "routes:\n  - {name: orders, topics: [a]}\n  - {name: users, topics: [b]}\n  - {name: orders, topics: [c]}\n",
+			text:   "routes:\n  - {name: orders, topics: [a], event: {type: t, entity: {type: user, id: =body.id}}}\n  - {name: users, topics: [b], event: {type: t, entity: {type: user, id: =body.id}}}\n  - {name: orders, topics: [c], event: {type: t, entity: {type: user, id: =body.id}}}\n",
 			key:    "routes[2].name",
 			reason: `"orders" is already the name of routes[0]`,
 		},
 		{
 			name:   "route name off the pattern",
-			text:   "routes:\n  - {name: 1st, topics: [a]}\n",
+			text:   "routes:\n  - {name: 1st, topics: [a], event: {type: t, entity: {type: user, id: =body.id}}}\n",
 			key:    "routes[0].name",
 			reason: "does not match",
 		},
 		{
 			name:   "source named http",
-			text:   "sources:\n  - {name: http, type: kafka, brokers: [b:9092]}\n",
+			text:   "sources:\n  - {name: http, type: kafka, brokers: [b:9092], topics: [t]}\n",
 			key:    "sources[0].name",
 			reason: `"http" is the name of the built-in HTTP intake`,
 		},
 		{
 			name:   "repeated source name",
-			text:   "sources:\n  - {name: a, type: kafka, brokers: [b:9092]}\n  - {name: a, type: kafka, brokers: [b:9092]}\n",
+			text:   "sources:\n  - {name: a, type: kafka, brokers: [b:9092], topics: [t]}\n  - {name: a, type: kafka, brokers: [b:9092], topics: [t]}\n",
 			key:    "sources[1].name",
 			reason: "already the name of sources[0]",
 		},
@@ -167,25 +167,25 @@ func TestRead_oneProblem(t *testing.T) {
 		// Required keys.
 		{
 			name:   "source without a type",
-			text:   "sources:\n  - {name: a, brokers: [b:9092]}\n",
+			text:   "sources:\n  - {name: a, brokers: [b:9092], topics: [t]}\n",
 			key:    "sources[0].type",
 			reason: "is required",
 		},
 		{
 			name:   "source without brokers",
-			text:   "sources:\n  - {name: a, type: kafka}\n",
+			text:   "sources:\n  - {name: a, type: kafka, topics: [t]}\n",
 			key:    "sources[0].brokers",
 			reason: "is required",
 		},
 		{
 			name:   "source with an empty list of brokers",
-			text:   "sources:\n  - {name: a, type: kafka, brokers: []}\n",
+			text:   "sources:\n  - {name: a, type: kafka, brokers: [], topics: [t]}\n",
 			key:    "sources[0].brokers",
 			reason: "is required",
 		},
 		{
 			name:   "route without topics",
-			text:   "routes:\n  - {name: orders}\n",
+			text:   "routes:\n  - {name: orders, event: {type: t, entity: {type: user, id: =body.id}}}\n",
 			key:    "routes[0].topics",
 			reason: "is required",
 		},
@@ -277,25 +277,25 @@ func TestRead_oneProblem(t *testing.T) {
 		},
 		{
 			name:   "unknown source type",
-			text:   "sources:\n  - {name: a, type: nats, brokers: [b:9092]}\n",
+			text:   "sources:\n  - {name: a, type: nats, brokers: [b:9092], topics: [t]}\n",
 			key:    "sources[0].type",
 			reason: `unknown value "nats": expected one of kafka`,
 		},
 		{
 			name:   "unknown start",
-			text:   "sources:\n  - {name: a, type: kafka, brokers: [b:9092], start: newest}\n",
+			text:   "sources:\n  - {name: a, type: kafka, brokers: [b:9092], topics: [t], start: newest}\n",
 			key:    "sources[0].start",
 			reason: `unknown value "newest": expected one of earliest, latest`,
 		},
 		{
 			name:   "unknown sasl mechanism of a source",
-			text:   "sources:\n  - name: a\n    type: kafka\n    brokers: [b:9092]\n    sasl: {mechanism: gssapi}\n",
+			text:   "sources:\n  - name: a\n    type: kafka\n    brokers: [b:9092]\n    topics: [t]\n    sasl: {mechanism: gssapi, username: u, password: p}\n",
 			key:    "sources[0].sasl.mechanism",
 			reason: `unknown value "gssapi": expected one of plain, scram-sha-256, scram-sha-512`,
 		},
 		{
 			name:   "unknown sasl mechanism of an output",
-			text:   "outputs:\n  - name: a\n    type: kafka\n    sasl: {mechanism: gssapi}\n",
+			text:   "outputs:\n  - name: a\n    type: kafka\n    sasl: {mechanism: gssapi, username: u, password: p}\n",
 			key:    "outputs[0].sasl.mechanism",
 			reason: `unknown value "gssapi"`,
 		},
@@ -491,19 +491,19 @@ func TestRead_oneProblem(t *testing.T) {
 		},
 		{
 			name:   "empty condition of a route",
-			text:   "routes:\n  - name: orders\n    topics: [a]\n    when: \"\"\n",
+			text:   "routes:\n  - name: orders\n    topics: [a]\n    when: \"\"\n    event: {type: t, entity: {type: user, id: =body.id}}\n",
 			key:    "routes[0].when",
 			reason: "empty expression",
 		},
 		{
 			name:   "features in the condition of a route",
-			text:   "routes:\n  - name: orders\n    topics: [a]\n    when: f.orders_1h > 1\n",
+			text:   "routes:\n  - name: orders\n    topics: [a]\n    when: f.orders_1h > 1\n    event: {type: t, entity: {type: user, id: =body.id}}\n",
 			key:    "routes[0].when",
 			reason: "unknown name f",
 		},
 		{
 			name:   "syntax error in foreach",
-			text:   "routes:\n  - name: orders\n    topics: [a]\n    foreach: body.items[\n",
+			text:   "routes:\n  - name: orders\n    topics: [a]\n    foreach: body.items[\n    event: {type: t, entity: {type: user, id: =body.id}}\n",
 			key:    "routes[0].foreach",
 			reason: "unexpected token",
 		},
@@ -754,7 +754,7 @@ func TestRead_everyProblemOfTheCheck(t *testing.T) {
 engine:
   linger: 5
 sources:
-  - {name: http, type: kafka, brokers: [b:9092]}
+  - {name: http, type: kafka, brokers: [b:9092], topics: [t]}
 pipelines:
   - name: User_Orders
     entity_type: user
@@ -835,65 +835,53 @@ func TestRead_stopsAtTheFirstStepThatFails(t *testing.T) {
 	}
 }
 
-// A value of a variable that breaks YAML gives a parse error with the line.
-// The variable stands on line 3; the line of the problem is the one where
-// the broken block starts (2, the block of server) or where the parse
-// stopped.
+// A value of a variable that breaks YAML gives a parse error with the line,
+// when the substitution lets the value through: outside of quotes a value is
+// read as YAML.
 func TestRead_valueOfVariableBreaksYAML(t *testing.T) {
-	quoted := "server:\n  listen: \":8080\"\n  admin_token: \"${TOKEN}\"\nengine:\n  workers: 1\n"
-	plain := "server:\n  listen: \":8080\"\n  admin_token: ${TOKEN}\nengine:\n  workers: 1\n"
-	cases := []struct {
-		name  string
-		text  string
-		value string
-		line  int
-	}{
-		{"quote inside quotes", quoted, `to"ken`, 2},
-		{"quote and a key inside quotes", quoted, `x", listen: "y`, 2},
-		{"new line without quotes", plain, "to\nken", 4},
-		{"colon and space without quotes", plain, "to: ken", 3},
+	const value = "to: ken"
+	text := "server:\n  listen: \":8080\"\n  admin_token: ${TOKEN}\nengine:\n  workers: 1\n"
+	config, _, problems := read([]byte(text), lookup(map[string]string{"TOKEN": value}))
+	if len(problems) != 1 {
+		t.Fatalf("read gave %d problems, want 1: config %+v, problems %+v", len(problems), config, problems)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			config, _, problems := read([]byte(tc.text), lookup(map[string]string{"TOKEN": tc.value}))
-			if len(problems) != 1 {
-				t.Fatalf("read gave %d problems, want 1: config %+v, problems %+v", len(problems), config, problems)
-			}
-			problem := problems[0]
-			if problem.Line != tc.line || problem.Key != "" {
-				t.Errorf("place = line %d, key %q; want line %d (%s)", problem.Line, problem.Key, tc.line, problem.Reason)
-			}
-			if strings.Contains(problem.Reason, tc.value) {
-				t.Errorf("reason quotes the value of the variable: %q", problem.Reason)
-			}
-		})
+	problem := problems[0]
+	if problem.Line != 3 || problem.Key != "" {
+		t.Errorf("place = line %d, key %q; want line 3 (%s)", problem.Line, problem.Key, problem.Reason)
+	}
+	if strings.Contains(problem.Reason, value) {
+		t.Errorf("reason quotes the value of the variable: %q", problem.Reason)
 	}
 }
 
-// A value in quotes that holds no quote stays one string, whatever is in it.
+// A value the substitution lets through stays one string inside quotes,
+// whatever is in it.
 func TestRead_valueOfVariableInQuotes(t *testing.T) {
-	text := "server:\n  admin_token: \"${TOKEN}\"\n"
-	for _, value := range []string{"plain", "with: colon", "# hash", "{braces}", "[brackets]", "*star", "12345", "true", ""} {
-		config, _, problems := read([]byte(text), lookup(map[string]string{"TOKEN": value}))
-		if len(problems) > 0 {
-			t.Errorf("read with the value %q: %+v", value, problems)
-			continue
-		}
-		if config.Server.AdminToken != value {
-			t.Errorf("server.admin_token = %q, want %q", config.Server.AdminToken, value)
+	for _, quote := range []string{"'", `"`} {
+		text := "server:\n  admin_token: " + quote + "${TOKEN}" + quote + "\n"
+		for _, value := range []string{
+			"plain", "with: colon", "# hash", "{braces}", "[brackets]", "*star", "12345", "true", "",
+			"a #b", "a: b", "*x", "[a]", "a, b", "&x", "!x", "~", "null", "- a", "${TOKEN}", "%2F", "ключ",
+		} {
+			config, _, problems := read([]byte(text), lookup(map[string]string{"TOKEN": value}))
+			if len(problems) > 0 {
+				t.Errorf("read of %s with the value %q: %+v", text, value, problems)
+				continue
+			}
+			if config.Server.AdminToken != value {
+				t.Errorf("read of %s: server.admin_token = %q, want %q", text, config.Server.AdminToken, value)
+			}
 		}
 	}
 }
 
-// What the check leaves to the mechanisms of the sections: a rule that ties
-// several keys together passes here.
+// What the check leaves to the mechanisms of the sections of policies and
+// outputs: a rule that ties several of their keys together passes here.
 func TestRead_rulesOfMechanismsAreNotChecked(t *testing.T) {
 	cases := []struct {
 		name string
 		text string
 	}{
-		{"route without an event and a label", "routes:\n  - {name: orders, topics: [a]}\n"},
-		{"route of an unknown source", "routes:\n  - name: orders\n    source: nope\n    topics: [a]\n    event:\n      type: t\n      entity: {type: user, id: =body.id}\n"},
 		{"flag_at above act_at", "pipelines:\n  - name: a\n    entity_type: user\n    policy: {flag_at: 0.9, act_at: 0.5}\n"},
 		{"kafka output without a topic", "outputs:\n  - {name: out, type: kafka}\n"},
 		{"unknown kind of a reason", "outputs:\n  - {name: out, type: stdout, kinds: [nosuch]}\n"},

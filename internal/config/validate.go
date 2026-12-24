@@ -2,7 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +25,9 @@ var (
 	namePattern        = regexp.MustCompile(`^` + namePatternText + `$`)
 	featureNamePattern = regexp.MustCompile(`^` + featureNamePatternText + `$`)
 )
+
+// maxPort is the largest number of a TCP port.
+const maxPort = 65535
 
 // The closed sets of values, in the order the spec gives them: a problem
 // lists them in this order.
@@ -82,6 +88,7 @@ const (
 	maxBuckets = 240
 	minWindow  = time.Second
 	maxWindow  = 366 * day
+	minDLQTTL  = time.Minute
 )
 
 const (
@@ -138,12 +145,12 @@ type expressionOutcome struct {
 	err      error
 }
 
-// fieldOutcome is what a field of a mapping gave: its literal, or the error
-// of its expression.
+// fieldOutcome is what a field of a mapping gave: its literal, or an
+// expression and the error of its compilation.
 type fieldOutcome struct {
-	literal   any
-	isLiteral bool
-	err       error
+	literal      any
+	isExpression bool
+	err          error
 }
 
 // validate is the fourth step, the common rules of the check: the pattern
@@ -152,15 +159,17 @@ type fieldOutcome struct {
 // compilation of every expression in its scope and the definitions of
 // features.
 //
-// The rules that tie together the keys of a route, a policy or an output
+// Sources and routes are checked in full here, with the rules that tie them
+// together. The rules that tie together the keys of a policy or an output
 // belong to the mechanisms of those sections and are not here.
 func validate(doc *document) []Problem {
 	v := newValidator(doc)
 	v.problems = append(v.problems, doc.unread...)
 	c := &doc.config
 	v.storage(&c.Storage)
-	v.sources(c.Sources)
-	v.routes(c.Routes)
+	v.positive("engine.max_batch", c.Engine.MaxBatch)
+	v.sources(c.Sources, c.Routes)
+	v.routes(c.Routes, c.Sources)
 	v.pipelines(c.Pipelines)
 	v.outputs(c.Outputs, c.Pipelines)
 	return v.problems
@@ -170,15 +179,19 @@ func (v *validator) add(key string, reason string) {
 	v.problems = append(v.problems, Problem{Key: key, Reason: reason})
 }
 
-// storage checks the numbers that have to be there for the storage to open and
-// for the cache to hold a state.
+// storage checks the numbers that have to be there for the storage to open,
+// for the cache to hold a state and for a record in the DLQ to live long
+// enough to be read.
 func (v *validator) storage(storage *Storage) {
+	if key := "storage.dlq_ttl"; !v.unread[key] && storage.DLQTTL < minDLQTTL {
+		v.add(key, "out of range: expected 1m or more")
+	}
 	v.positive("storage.memtable_mb", storage.MemtableMB)
 	v.positive("storage.block_cache_mb", storage.BlockCacheMB)
 	v.positive("storage.cache_entities", storage.CacheEntities)
 }
 
-func (v *validator) sources(sources []Source) {
+func (v *validator) sources(sources []Source, routes []Route) {
 	names := make(map[string]string)
 	for i := range sources {
 		source := &sources[i]
@@ -191,18 +204,103 @@ func (v *validator) sources(sources []Source) {
 		if len(source.Brokers) == 0 {
 			v.add(at+".brokers", "is required: a list of broker addresses")
 		}
+		v.noneEmpty(at+".brokers", source.Brokers)
+		for j, address := range source.Brokers {
+			if reason := brokerProblem(address); reason != "" {
+				v.add(fmt.Sprintf("%s.brokers[%d]", at, j), reason)
+			}
+		}
+		if source.Group == "" {
+			v.add(at+".group", "is empty")
+		}
+		v.noneEmpty(at+".topics", source.Topics)
 		v.oneOf(at+".start", source.Start, sourceStarts)
 		v.sasl(at+".sasl", source.SASL)
+		v.subscription(at, source, routes)
 	}
 }
 
+// brokerProblem returns what is wrong with the address of a broker, or an
+// empty string. The forms are the ones the Kafka client reads: a host, an
+// IPv6 address, and either with a port, the IPv6 address in brackets then. An
+// empty address is a problem of noneEmpty.
+//
+// The client itself is less strict. It takes any text with several colons for
+// an IPv6 address, any other text for the name of a host, and does not look
+// at the size of a port, so with the port 99999 it starts and never connects.
+// With several addresses in one item, the way other programs take them from a
+// variable, it does the same.
+//
+// The reason does not quote the address: it may come from a variable of the
+// environment.
+func brokerProblem(address string) string {
+	if strings.Contains(address, ",") {
+		return "holds a comma: one address per item of the list"
+	}
+	// rest is what stands after the host: a colon and the port, or nothing.
+	var rest string
+	if inside, ok := strings.CutPrefix(address, "["); ok {
+		_, after, closed := strings.Cut(inside, "]")
+		if !closed {
+			return "the closing bracket of the address is missing"
+		}
+		rest = after
+	} else if _, err := netip.ParseAddr(address); err != nil {
+		if colon := strings.IndexByte(address, ':'); colon >= 0 {
+			rest = address[colon:]
+		}
+	}
+	if rest == "" {
+		return ""
+	}
+	digits, ok := strings.CutPrefix(rest, ":")
+	port, err := strconv.Atoi(digits)
+	if !ok || err != nil || port < 1 || port > maxPort {
+		return fmt.Sprintf("the port is not a number from 1 to %d", maxPort)
+	}
+	return ""
+}
+
+// subscription checks that a source has something to read and does not read
+// the copies it writes to its own dlq_topic: a record that does not map would
+// go around forever.
+func (v *validator) subscription(at string, source *Source, routes []Route) {
+	takes := func(route Route) bool { return route.TakesFrom(source.Name) }
+	if len(source.Topics) == 0 && !slices.ContainsFunc(routes, takes) {
+		v.add(at+".topics", "the source has nothing to read: it sets no topics, and no route takes its records")
+		return
+	}
+	if source.DLQTopic == "" {
+		return
+	}
+	for _, topic := range Subscription(source, routes) {
+		if MatchGlob(topic, source.DLQTopic) {
+			v.add(at+".dlq_topic", fmt.Sprintf("the source reads %q by the subscription to %q: the copies of the DLQ would come back to it", source.DLQTopic, topic))
+			return
+		}
+	}
+}
+
+// sasl checks the sasl block of a source or an output, when the file has one.
+// A tls block has nothing to check: both of its keys may be left out.
 func (v *validator) sasl(at string, sasl *SASL) {
-	if sasl != nil && v.doc.set[at+".mechanism"] {
-		v.oneOf(at+".mechanism", sasl.Mechanism, saslMechanisms)
+	if sasl == nil {
+		return
+	}
+	v.requiredOneOf(at+".mechanism", sasl.Mechanism, saslMechanisms)
+	if sasl.Username == "" {
+		v.add(at+".username", "is required")
+	}
+	if sasl.Password == "" {
+		v.add(at+".password", "is required")
 	}
 }
 
-func (v *validator) routes(routes []Route) {
+func (v *validator) routes(routes []Route, sources []Source) {
+	known := map[string]bool{builtinSourceName: true}
+	for _, source := range sources {
+		known[source.Name] = true
+	}
 	names := make(map[string]string)
 	for i := range routes {
 		route := &routes[i]
@@ -211,8 +309,15 @@ func (v *validator) routes(routes []Route) {
 		if len(route.Topics) == 0 {
 			v.add(at+".topics", "is required: a list of topics")
 		}
+		v.noneEmpty(at+".topics", route.Topics)
+		if route.Source != "" && !known[route.Source] {
+			v.add(at+".source", fmt.Sprintf("unknown source %q", route.Source))
+		}
 		v.expression(at+".when", route.When, exprx.ScopeRecord, nil)
 		v.expression(at+".foreach", route.Foreach, exprx.ScopeRecord, nil)
+		if route.Event == nil && route.Label == nil {
+			v.add(at+".event", "is required: a route has an event, a label or both")
+		}
 		if route.Event != nil {
 			v.eventMapping(at+".event", route.Event)
 		}
@@ -223,54 +328,73 @@ func (v *validator) routes(routes []Route) {
 }
 
 func (v *validator) eventMapping(at string, mapping *EventMapping) {
-	v.field(at+".id", mapping.ID, false)
-	v.field(at+".time", mapping.Time, false)
-	v.field(at+".type", mapping.Type, true)
-	v.field(at+".entity.type", mapping.Entity.Type, true)
-	v.field(at+".entity.id", mapping.Entity.ID, true)
+	v.textField(at+".id", mapping.ID, FieldEventID)
+	v.timeField(at+".time", mapping.Time)
+	v.textField(at+".type", mapping.Type, FieldEventType)
+	v.entityMapping(at+".entity", mapping.Entity)
 	for _, attr := range mapping.Attrs {
-		v.field(at+".attrs."+attr.Name, attr.Value, false)
+		// An attribute takes any scalar of YAML.
+		v.field(at+".attrs."+attr.Name, attr.Value, nil)
 	}
 	for _, link := range mapping.Links {
-		v.field(at+".links."+link.Name, link.Value, false)
+		v.textField(at+".links."+link.Name, link.Value, FieldLink)
 	}
 }
 
 func (v *validator) labelMapping(at string, mapping *LabelMapping) {
-	v.field(at+".name", mapping.Name, true)
-	v.field(at+".entity.type", mapping.Entity.Type, true)
-	v.field(at+".entity.id", mapping.Entity.ID, true)
-	if literal, ok := v.field(at+".value", mapping.Value, true); ok && !isOneOrZero(literal) {
-		v.add(at+".value", "a literal value of a label is 1 or 0")
-	}
-	v.field(at+".reason", mapping.Reason, false)
-	v.field(at+".time", mapping.Time, false)
+	v.textField(at+".name", mapping.Name, FieldLabelName)
+	v.entityMapping(at+".entity", mapping.Entity)
+	v.field(at+".value", mapping.Value, func(literal any) error {
+		_, err := ReadLabelValue(literal)
+		return err
+	})
+	v.textField(at+".reason", mapping.Reason, FieldReason)
+	v.timeField(at+".time", mapping.Time)
 }
 
-// field checks a field of a mapping: a required one is set, an expression
-// compiles. It returns the literal of the field when the field is one.
-func (v *validator) field(key string, value Value, required bool) (literal any, isLiteral bool) {
-	if !value.Set {
-		if required {
-			v.add(key, "is required")
+func (v *validator) entityMapping(at string, entity EntityMapping) {
+	v.textField(at+".type", entity.Type, FieldEntityType)
+	v.textField(at+".id", entity.ID, FieldEntityID)
+}
+
+func (v *validator) textField(key string, value Value, field TextField) {
+	v.field(key, value, func(literal any) error {
+		_, err := field.Read(literal)
+		return err
+	})
+}
+
+func (v *validator) timeField(key string, value Value) {
+	v.field(key, value, func(literal any) error {
+		_, _, err := ReadTime(literal)
+		return err
+	})
+}
+
+// field checks a field of a mapping: an expression compiles, and a literal is
+// a value the field takes. A field the file leaves out is read as nil. read
+// is nil for a field that takes any literal.
+func (v *validator) field(key string, value Value, read func(literal any) error) {
+	var outcome fieldOutcome
+	if value.Set {
+		// A text is read once. Only a text can be an expression: any other
+		// value is a literal and costs nothing to read.
+		text, isText := value.Raw.(string)
+		var known bool
+		if outcome, known = v.fields[text]; !isText || !known {
+			outcome = compileField(value.Raw)
+			if isText {
+				v.fields[text] = outcome
+			}
 		}
-		return nil, false
 	}
-	// A text is read once. Only a text can be an expression: any other
-	// value is a literal and costs nothing to read.
-	text, isText := value.Raw.(string)
-	outcome, known := v.fields[text]
-	if !isText || !known {
-		outcome = compileField(value.Raw)
-		if isText {
-			v.fields[text] = outcome
-		}
+	err := outcome.err
+	if err == nil && !outcome.isExpression && read != nil {
+		err = read(outcome.literal)
 	}
-	if outcome.err != nil {
-		v.add(key, outcome.err.Error())
-		return nil, false
+	if err != nil {
+		v.add(key, err.Error())
 	}
-	return outcome.literal, outcome.isLiteral
 }
 
 // compileField reads a field of a mapping and keeps what the check needs of
@@ -281,17 +405,7 @@ func compileField(raw any) fieldOutcome {
 		return fieldOutcome{err: err}
 	}
 	literal, isLiteral := compiled.Literal()
-	return fieldOutcome{literal: literal, isLiteral: isLiteral}
-}
-
-func isOneOrZero(literal any) bool {
-	switch value := literal.(type) {
-	case int64:
-		return value == 0 || value == 1
-	case float64:
-		return value == 0 || value == 1
-	}
-	return false
+	return fieldOutcome{literal: literal, isExpression: !isLiteral}
 }
 
 func (v *validator) pipelines(pipelines []Pipeline) {
@@ -301,6 +415,9 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 		at := fmt.Sprintf("pipelines[%d]", i)
 		v.name(at, pipeline.Name, namePattern, namePatternText, names)
 		v.pipelineKey(at, pipeline)
+		if err := checkSize(pipeline.Label, MaxNameSize); err != nil {
+			v.add(at+".label", err.Error())
+		}
 		v.within(at+".history", pipeline.History, 0, MaxHistory)
 		v.within(at+".dedup", pipeline.Dedup, 0, MaxDedup)
 		v.expression(at+".when", pipeline.When, exprx.ScopeEvent, nil)
@@ -325,6 +442,9 @@ func (v *validator) pipelineKey(at string, pipeline *Pipeline) {
 			v.add(at+".entity_type", fmt.Sprintf("is required when key is %q", pipelineKeyEntity))
 		}
 	case strings.HasPrefix(pipeline.Key, pipelineKeyLinks) && len(pipeline.Key) > len(pipelineKeyLinks):
+		if err := checkSize(strings.TrimPrefix(pipeline.Key, pipelineKeyLinks), MaxNameSize); err != nil {
+			v.add(at+".key", "the name of the link is "+err.Error())
+		}
 	default:
 		v.add(at+".key", fmt.Sprintf("expected %q or %q", pipelineKeyEntity, pipelineKeyLinks+"<name>"))
 	}
@@ -519,6 +639,16 @@ func (v *validator) name(at string, name string, pattern *regexp.Regexp, pattern
 		v.add(key, fmt.Sprintf("%q is already the name of %s", name, seen[name]))
 	default:
 		seen[name] = at
+	}
+}
+
+// noneEmpty checks that a list has no empty strings: an item is a name or an
+// address, and an empty one is most often a variable that is not set.
+func (v *validator) noneEmpty(key string, items []string) {
+	for i, item := range items {
+		if item == "" {
+			v.add(fmt.Sprintf("%s[%d]", key, i), "is empty")
+		}
 	}
 }
 

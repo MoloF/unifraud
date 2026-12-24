@@ -16,6 +16,11 @@ func (e *lineError) Error() string {
 	return fmt.Sprintf("line %d: %s", e.line, e.reason)
 }
 
+// breakingCharacters are the characters that can end a string of YAML in
+// quotes or change what it says. In single quotes any other value stays one
+// string.
+const breakingCharacters = "\n'\"\\"
+
 // expandEnv substitutes environment variables in the text of a config:
 // ${VAR} gives the value of VAR, ${VAR:-default} gives the default when VAR
 // is not set or is empty.
@@ -23,6 +28,11 @@ func (e *lineError) Error() string {
 // The substitution is textual and knows nothing about YAML: it works in
 // comments too. It takes one pass, so a substituted value is not expanded
 // again. A "$" that no "{" follows is an ordinary character.
+//
+// A value of a variable that holds a character of breakingCharacters is an
+// error, wherever the reference stands: such a value could close the quotes
+// around the reference and set keys the file does not have. The text of a
+// default stands in the file itself and is not looked at.
 func expandEnv(text string, lookupEnv func(string) (string, bool)) (string, error) {
 	var out strings.Builder
 	line := 1
@@ -57,6 +67,10 @@ func expandEnv(text string, lookupEnv func(string) (string, bool)) (string, erro
 			value = fallback
 		case !hasFallback && !set:
 			return "", &lineError{line: line, reason: fmt.Sprintf("environment variable %s is not set", name)}
+		case strings.ContainsAny(value, breakingCharacters):
+			// The value may be a secret: the problem names the variable
+			// only.
+			return "", &lineError{line: line, reason: fmt.Sprintf("the value of environment variable %s holds a line break, a quote or a backslash, which a config cannot take from the environment", name)}
 		}
 		out.WriteString(value)
 		i += 2 + end + 1

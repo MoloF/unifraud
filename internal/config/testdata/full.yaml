@@ -2,7 +2,7 @@
 # differs from its default.
 server:
   listen: ":9090"
-  admin_token: "${TEST_ADMIN_TOKEN:-}"
+  admin_token: '${TEST_ADMIN_TOKEN:-}'
 
 storage:
   path: ./state
@@ -29,7 +29,7 @@ sources:
     topics: [orders.created, "users.*"]
     start: latest
     dlq_topic: scoring.dlq
-    sasl: {mechanism: scram-sha-512, username: scoring, password: "${TEST_KAFKA_PASSWORD:-}"}
+    sasl: {mechanism: scram-sha-512, username: scoring, password: '${TEST_KAFKA_PASSWORD:-example}'}
     tls: {enabled: true, ca_file: /etc/unifraud/ca.pem}
 
 routes:
@@ -139,7 +139,7 @@ outputs:
     type: kafka
     brokers: [broker-1:9092]
     topic: scoring.results
-    sasl: {mechanism: plain, username: scoring, password: "${TEST_KAFKA_PASSWORD:-}"}
+    sasl: {mechanism: plain, username: scoring, password: '${TEST_KAFKA_PASSWORD:-example}'}
     tls: {enabled: true, ca_file: /etc/unifraud/ca.pem}
     kinds: [verdict, case]
     pipelines: [user-orders]
@@ -149,7 +149,7 @@ outputs:
   - name: hook
     type: webhook
     url: https://hooks.example/scoring
-    secret: "${TEST_WEBHOOK_SECRET:-}"
+    secret: '${TEST_WEBHOOK_SECRET:-}'
   - name: audit
     type: file
     path: /var/lib/unifraud/out/decisions.jsonl

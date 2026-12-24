@@ -20,7 +20,7 @@ func TestExpandEnv(t *testing.T) {
 		"SET":    "value",
 		"EMPTY":  "",
 		"NESTED": "${SET}",
-		"QUOTE":  `a"b`,
+		"SIGNS":  `a: b #c, [d] {e} *f & !g %h`,
 		"_low9":  "underscore",
 	})
 	cases := []struct {
@@ -42,7 +42,8 @@ func TestExpandEnv(t *testing.T) {
 		{"two dollars", "a: $$", "a: $$"},
 		{"dollar before a variable", "a: $${SET}", "a: $value"},
 		{"substituted value is not expanded again", "a: ${NESTED}", "a: ${SET}"},
-		{"substituted value is kept as it is", "a: \"${QUOTE}\"", "a: \"a\"b\""},
+		{"substituted value is kept as it is", "a: '${SIGNS}'", "a: 'a: b #c, [d] {e} *f & !g %h'"},
+		{"default may hold a quote and a backslash", `a: ${UNSET:-"x\n"}`, `a: "x\n"`},
 		{"several on a line", "${SET}-${UNSET:-d}-${SET}", "value-d-value"},
 		{"inside a comment", "# uses ${SET}\na: 1", "# uses value\na: 1"},
 		{"closing brace on its own", "a: }", "a: }"},

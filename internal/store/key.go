@@ -2,9 +2,18 @@ package store
 
 import "strings"
 
-// PrefixState is the first part of the keys of entity states:
-// s/<pipeline>/<field key>/<key>.
-const PrefixState = "s"
+// The first parts of the keys, one for each kind of data.
+const (
+	// PrefixState starts the keys of entity states:
+	// s/<pipeline>/<field key>/<key>.
+	PrefixState = "s"
+	// PrefixOffset starts the keys of the positions of sources:
+	// o/<source>/<topic>/<partition>.
+	PrefixOffset = "o"
+	// PrefixDLQ starts the keys of the records whose mapping failed:
+	// q/<t>/<source>/<topic>/<partition>/<offset>.
+	PrefixDLQ = "q"
+)
 
 // partEscaper keeps "/" of the data apart from "/" of a key. "%" is escaped
 // too, so that two different parts never give one text.
@@ -27,6 +36,12 @@ func Key(prefix string, parts ...string) []byte {
 		_, _ = partEscaper.WriteString(&key, part)
 	}
 	return []byte(key.String())
+}
+
+// PartSize is the length a part takes in a key, in bytes: its own length after
+// escaping, where "%" and "/" take three bytes each.
+func PartSize(part string) int {
+	return len(part) + 2*(strings.Count(part, "%")+strings.Count(part, "/"))
 }
 
 // KeyPrefix builds the prefix for a Scan over the keys that have more parts

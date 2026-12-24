@@ -6,16 +6,18 @@
 # Check it:  unifraud validate -c examples/minimal.yaml
 #
 # The values that differ between installations come from the environment;
-# each variable has a default, so the file is valid as it is.
+# each variable has a default, so the file is valid as it is. A reference to
+# a variable stands in single quotes: whatever its value is, it stays one
+# string.
 
 server:
   listen: ":8080"
-  admin_token: "${UNIFRAUD_ADMIN_TOKEN:-}"
+  admin_token: '${UNIFRAUD_ADMIN_TOKEN:-}'
 
 sources:
   - name: main
     type: kafka
-    brokers: ["${UNIFRAUD_KAFKA_BROKERS:-localhost:9092}"]
+    brokers: ['${UNIFRAUD_KAFKA_BROKERS:-localhost:9092}']
 
 routes:
   # A record of the topic orders.created becomes an event about a user.
@@ -53,5 +55,5 @@ pipelines:
 outputs:
   - name: results
     type: kafka
-    brokers: ["${UNIFRAUD_KAFKA_BROKERS:-localhost:9092}"]
+    brokers: ['${UNIFRAUD_KAFKA_BROKERS:-localhost:9092}']
     topic: unifraud.results

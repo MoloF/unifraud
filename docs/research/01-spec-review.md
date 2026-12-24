@@ -1,6 +1,6 @@
 # 01. Разбор исходного спека
 
-Разбирается [`antifraud_architecture_spec.md`](../../antifraud_architecture_spec.md).
+Разбирается [`antifraud_architecture_spec.md`](antifraud_architecture_spec.md).
 
 ## Вывод
 

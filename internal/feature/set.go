@@ -186,38 +186,9 @@ func (f *compiled) selects(eventType string) bool {
 		return true
 	}
 	for _, pattern := range f.on {
-		if matchType(pattern, eventType) {
+		if config.MatchGlob(pattern, eventType) {
 			return true
 		}
 	}
 	return false
-}
-
-// matchType compares a type of event with a pattern, in which "*" stands for
-// any characters, none of them too.
-func matchType(pattern, eventType string) bool {
-	// star is the place after the last "*" met, and rest is where the text
-	// that "*" stands for ends. When the characters after "*" do not fit,
-	// "*" takes one character more.
-	star, rest := -1, 0
-	p, t := 0, 0
-	for t < len(eventType) {
-		switch {
-		case p < len(pattern) && pattern[p] == '*':
-			p++
-			star, rest = p, t
-		case p < len(pattern) && pattern[p] == eventType[t]:
-			p++
-			t++
-		case star >= 0:
-			rest++
-			p, t = star, rest
-		default:
-			return false
-		}
-	}
-	for p < len(pattern) && pattern[p] == '*' {
-		p++
-	}
-	return p == len(pattern)
 }

@@ -30,16 +30,28 @@ const maxPatternRepeats = 2000
 // of megabytes to compile.
 const maxPatternLength = 10_000
 
+// maxPatternsSize is the most the constant patterns of one expression may
+// take together, in the units of patternSize. The two limits above are of one
+// pattern, and an expression may have thousands of them: each within its
+// limits, they compile to hundreds of megabytes together.
+//
+// A list of words takes no more than its text, so a pattern of the longest
+// allowed length without classes fits here alone.
+const maxPatternsSize = 10_000
+
 // patternCheck looks at the constant patterns of the matches of an
 // expression before expr-lang compiles them: a pattern that is not a regular
-// expression, a pattern longer than maxPatternLength and a pattern whose
-// repeats cost more than maxPatternRepeats do not compile. A pattern that is
+// expression, a pattern longer than maxPatternLength, a pattern whose repeats
+// cost more than maxPatternRepeats and the pattern with which the patterns of
+// the expression pass maxPatternsSize do not compile. A pattern that is
 // computed is compiled on every evaluation and is not looked at here.
 type patternCheck struct {
 	text string
 	// seen holds the patterns the check has looked at: the pass after the
 	// optimizer looks only at the patterns the optimizer has made.
 	seen map[*ast.StringNode]bool
+	// size is what the patterns seen so far take together.
+	size int64
 	// problem is the first problem of the pass.
 	problem error
 }
@@ -69,16 +81,16 @@ func (c *patternCheck) Visit(node *ast.Node) {
 	if c.problem != nil {
 		return
 	}
-	if reason := patternProblem(pattern.Value); reason != "" {
+	if reason := c.add(pattern.Value); reason != "" {
 		c.problem = errorAt(c.text, matches, reason)
 	}
 }
 
-// patternProblem says why a pattern does not compile, or returns "". The
-// parse it makes is the first step of regexp.Compile and costs a small part
-// of it: a repeat is still one node of the parsed pattern, and its copies are
-// made later.
-func patternProblem(pattern string) string {
+// add takes one more pattern of the expression and says why the expression
+// does not compile with it, or returns "". The parse it makes is the first
+// step of regexp.Compile and costs a small part of it: a repeat is still one
+// node of the parsed pattern, and its copies are made later.
+func (c *patternCheck) add(pattern string) string {
 	if len(pattern) > maxPatternLength {
 		return fmt.Sprintf("pattern too long: it has %d bytes, the limit is %d", len(pattern), maxPatternLength)
 	}
@@ -89,7 +101,39 @@ func patternProblem(pattern string) string {
 	if size := repeatSize(parsed); size > maxPatternRepeats {
 		return fmt.Sprintf("pattern too large: its repeats {n} expand to %d instructions, the limit is %d", size, maxPatternRepeats)
 	}
+	c.size += patternSize(parsed)
+	if c.size > maxPatternsSize {
+		return fmt.Sprintf("patterns too large: the patterns of the expression up to this one have a size of %d together, the limit is %d", c.size, maxPatternsSize)
+	}
 	return ""
+}
+
+// patternSize is what a pattern takes when it is compiled: the instructions
+// of its program, the repeats expanded, and the ranges of characters of its
+// classes. A class inside a repeat counts its ranges once, as the copies of
+// the class share them in the program.
+//
+// That is not the whole price of a pattern that starts with ^. When it has
+// fewer than 1000 instructions and never has to choose between two ways,
+// regexp builds a second program for it, where every copy of the class has
+// ranges of its own: ^\pL{990}$ takes eight megabytes.
+func patternSize(pattern *syntax.Regexp) int64 {
+	return programSize(pattern) + classRanges(pattern)
+}
+
+// classRanges is the number of ranges of characters in the classes of a
+// pattern: [a-z0-9] has two.
+func classRanges(pattern *syntax.Regexp) int64 {
+	if pattern.Op == syntax.OpCharClass {
+		// The parsed class holds the first and the last character of every
+		// range.
+		return int64(len(pattern.Rune) / 2)
+	}
+	var ranges int64
+	for _, part := range pattern.Sub {
+		ranges += classRanges(part)
+	}
+	return ranges
 }
 
 // repeatSize adds up the sizes of the programs of the repeats of a pattern. A
