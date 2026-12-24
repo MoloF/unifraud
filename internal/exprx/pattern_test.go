@@ -35,7 +35,8 @@ func TestCompile_pattern(t *testing.T) {
 		{"repeat without an upper bound", `^(ab){400,}$`},
 		{"list of 300 words, no repeats", `^(` + strings.Join(words, "|") + `)$`},
 		{"star and plus of a long group", `^(` + strings.Join(words, "|") + `)*x+$`},
-		{"letters of any script", `^\p{L}{1,100}$`},
+		{"letters of any script", `^\p{L}+$`},
+		{"letters of any script up to 100 times, no anchor", `\p{L}{1,100}`},
 		{"case does not matter", `(?i)^order-[a-z]{8}$`},
 	}
 	for _, tc := range cases {
@@ -360,7 +361,7 @@ func TestPatternSize(t *testing.T) {
 		{`^x{0,1000}$`, 2002},
 		{`[a-z0-9]`, 3},
 		{`[a-z][0-9]`, 4},
-		// The ranges of a class inside a repeat count once.
+		// The ranges of a class inside a repeat count once without an anchor.
 		{`[a-z0-9]{10}`, 12},
 		{`([a-z]{2}-){3}`, 16},
 		{`[a-z0-9]*`, 5},
@@ -372,6 +373,110 @@ func TestPatternSize(t *testing.T) {
 				t.Errorf("patternSize = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// Every copy of a class inside a repeat of an anchored pattern counts its
+// ranges, and nothing else about the size depends on the anchor.
+func TestPatternSize_anchored(t *testing.T) {
+	letters := classRanges(parsePattern(t, `\pL`), false)
+	if letters < 600 {
+		t.Fatalf(`\pL has %d ranges, want more than 600`, letters)
+	}
+	cases := []struct {
+		pattern string
+		// size is the number of instructions, and copies how many times the
+		// ranges of \pL are counted.
+		size   int64
+		copies int64
+	}{
+		// What stands for an anchor.
+		{`^\pL{20}$`, 22, 20},
+		{`\A\pL{20}$`, 22, 20},
+		{`(^\pL{20}$)`, 24, 20},
+		{`((?i:^)\pL{20}$)`, 24, 20},
+		{`(^)\pL{20}$`, 24, 20},
+		{`(?:^)*\pL{20}`, 23, 20},
+		{`(?:^)+\pL{20}`, 22, 20},
+		{`(?:^)?\pL{20}`, 22, 20},
+		{`(?:^){2}\pL{20}`, 22, 20},
+		{`(?:^a|^b)\pL{20}`, 25, 20},
+		{`^\pL{20}|^a`, 24, 20},
+
+		// How many copies a repeat makes.
+		{`^\pL`, 2, 1},
+		{`^\pL+$`, 4, 1},
+		{`^\pL*$`, 5, 1},
+		{`^\pL{2,5}$`, 10, 5},
+		{`^\pL{3,}$`, 6, 3},
+		{`^\pL{0,}$`, 5, 1},
+		{`^(\pL{3}-){4}$`, 26, 12},
+
+		// What does not.
+		{`\pL{20}`, 20, 1},
+		{`\pL{20}$`, 21, 1},
+		{`(^|\s)\pL{20}`, 25, 1},
+		{`(?m)^\pL{20}$`, 22, 1},
+		{`(?m:^)\pL{20}$`, 22, 1},
+		{`a^\pL{20}$`, 23, 1},
+		{`a?^\pL{20}$`, 24, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.pattern, func(t *testing.T) {
+			want := tc.size + tc.copies*letters
+			if strings.Contains(tc.pattern, `\s`) {
+				// [\t\n\f\r ] is three ranges.
+				want += 3
+			}
+			if got := patternSize(parsePattern(t, tc.pattern)); got != want {
+				t.Errorf("patternSize = %d, want %d", got, want)
+			}
+		})
+	}
+	// Without a class the anchor changes nothing.
+	if got := patternSize(parsePattern(t, `^x{0,1000}$`)); got != 2002 {
+		t.Errorf("patternSize of ^x{0,1000}$ = %d, want 2002", got)
+	}
+}
+
+// The ranges of an anchored pattern count towards the limit of an expression.
+func TestCompile_anchoredClasses(t *testing.T) {
+	six := make([]string, 6)
+	for i := range six {
+		six[i] = `"^\\pL{990}$"`
+	}
+	// The first pattern goes over the limit by itself.
+	source, _ := joinPatterns(six...)
+	_, err := Compile(source, ScopeRecord, nil)
+	var compileErr *CompileError
+	if !errors.As(err, &compileErr) {
+		t.Fatalf("Compile of six patterns: error = %v, want *CompileError", err)
+	}
+	size := patternSize(parsePattern(t, `^\pL{990}$`))
+	for _, part := range []string{"patterns too large", strconv.FormatInt(size, 10), strconv.Itoa(maxPatternsSize)} {
+		if !strings.Contains(compileErr.Reason, part) {
+			t.Errorf("reason = %q, want it to contain %q", compileErr.Reason, part)
+		}
+	}
+	if compileErr.Line != 1 || compileErr.Column != 5 {
+		t.Errorf("place = %d:%d, want 1:5, the first matches", compileErr.Line, compileErr.Column)
+	}
+
+	cases := []struct {
+		source string
+		fails  bool
+	}{
+		{`key matches "\\pL{20}"`, false},
+		{`key matches "(^|\\s)\\pL{20}"`, false},
+		{`key matches "^\\pL+$" && len(key) <= 20`, false},
+		{`key matches "^\\pL{20}$"`, true},
+		{`key matches "^\\p{L}{1,100}$"`, true},
+	}
+	for _, tc := range cases {
+		_, err := Compile(tc.source, ScopeRecord, nil)
+		if tc.fails != (err != nil) || tc.fails && !strings.Contains(err.Error(), "patterns too large") {
+			t.Errorf("Compile(%s): %v, want an error about the size: %v", tc.source, err, tc.fails)
+		}
 	}
 }
 

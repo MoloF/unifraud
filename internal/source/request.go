@@ -20,6 +20,11 @@ import (
 // maxBody is the limit for the body of a request, one for the whole API.
 const maxBody = 32 << 20
 
+// maxDecisions is how many bytes of decisions the answer to one request holds.
+// A record may give thousands of events, so without a limit one request would
+// take gigabytes until its answer goes out.
+const maxDecisions = 32 << 20
+
 // headerPrefix starts the headers of a request that become headers of its
 // records.
 const headerPrefix = "x-record-"
@@ -29,8 +34,13 @@ var topicPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
 // request is a request on its way through Run.
 type request struct {
 	records *recordReader
+	// sync tells that the answer holds the decisions on the records.
+	sync bool
+	// room is how many bytes of decisions the answer still takes. It belongs
+	// to Run.
+	room int
 	// reply is written by Run and read after done is closed.
-	reply reply
+	reply syncReply
 	// done is closed when all records of the request are written for good.
 	done chan struct{}
 }
@@ -44,7 +54,17 @@ type reply struct {
 	DLQ     int `json:"dlq"`
 }
 
-func (r *reply) add(results []route.Result) {
+// syncReply is the answer to a request with sync=1.
+type syncReply struct {
+	reply
+	// Decisions are on the events of the request, from every pipeline and of
+	// every level.
+	Decisions []json.RawMessage `json:"decisions"`
+	// Omitted is how many decisions are over maxDecisions and not here.
+	Omitted int `json:"decisions_omitted"`
+}
+
+func (r *reply) add(results []Result) {
 	r.Records += len(results)
 	for i := range results {
 		switch results[i].Outcome {
@@ -53,28 +73,49 @@ func (r *reply) add(results []route.Result) {
 		case route.Failed:
 			r.DLQ++
 		}
-		for _, item := range results[i].Items {
-			if item.Event != nil {
-				r.Events++
-			} else {
-				r.Labels++
-			}
-		}
+		r.Events += results[i].Events
+		r.Labels += results[i].Labels
 	}
+}
+
+func newRequest(records *recordReader, sync bool) *request {
+	return &request{
+		records: records,
+		sync:    sync,
+		room:    maxDecisions,
+		// Without decisions the answer has an empty list and not null.
+		reply: syncReply{Decisions: []json.RawMessage{}},
+		done:  make(chan struct{}),
+	}
+}
+
+// take adds the decisions of an acknowledged batch to the answer.
+func (r *request) take(d *decided) {
+	r.room = d.room
+	r.reply.Decisions = append(r.reply.Decisions, d.list...)
+	r.reply.Omitted += d.omitted
+}
+
+// answer is the body of the answer to a request that is written for good.
+func (r *request) answer() any {
+	if r.sync {
+		return r.reply
+	}
+	return r.reply.reply
 }
 
 // ServeHTTP takes the records of a request to the topic named in the path as
 // {topic}. The body is one record, or a record in every line when it is NDJSON.
-// With envelope=1 it is not the record itself but its envelope.
+// With envelope=1 it is not the record itself but its envelope, and with sync=1
+// the answer holds the decisions on the events of the request.
 func (i *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	records, status, err := i.accept(w, r)
+	taken, status, err := i.accept(w, r)
 	if err != nil {
 		writeError(w, status, err.Error())
 		return
 	}
-	taken := &request{records: records, done: make(chan struct{})}
-	if !records.more() {
-		writeJSON(w, http.StatusOK, taken.reply)
+	if !taken.records.more() {
+		writeJSON(w, http.StatusOK, taken.answer())
 		return
 	}
 	select {
@@ -99,12 +140,12 @@ func (i *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	}
-	writeJSON(w, http.StatusOK, taken.reply)
+	writeJSON(w, http.StatusOK, taken.answer())
 }
 
 // accept reads a request and checks all of it before a single record is taken.
 // With an error it returns the status of the answer.
-func (i *Ingest) accept(w http.ResponseWriter, r *http.Request) (*recordReader, int, error) {
+func (i *Ingest) accept(w http.ResponseWriter, r *http.Request) (*request, int, error) {
 	at := i.now()
 	topic := r.PathValue("topic")
 	if !topicPattern.MatchString(topic) {
@@ -115,9 +156,8 @@ func (i *Ingest) accept(w http.ResponseWriter, r *http.Request) (*recordReader, 
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
-	// The decisions sync=1 asks for are not made here, the answer is the
-	// same.
-	if _, err := flagOf(query, "sync"); err != nil {
+	sync, err := flagOf(query, "sync")
+	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -143,7 +183,7 @@ func (i *Ingest) accept(w http.ResponseWriter, r *http.Request) (*recordReader, 
 	} else {
 		template.Headers = recordHeaders(r.Header)
 	}
-	return newRecordReader(bodies, template, inEnvelope), 0, nil
+	return newRequest(newRecordReader(bodies, template, inEnvelope), sync), 0, nil
 }
 
 // flagOf reads a parameter that is either 1 or absent.
@@ -310,6 +350,9 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
+	encoder := json.NewEncoder(w)
+	// A decision goes out as the bytes that lie in the storage.
+	encoder.SetEscapeHTML(false)
 	// An error here means the client has gone: there is nobody to tell.
-	_ = json.NewEncoder(w).Encode(body)
+	_ = encoder.Encode(body)
 }

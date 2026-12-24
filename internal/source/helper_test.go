@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MoloF/unifraud/internal/config"
+	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/route"
 	"github.com/MoloF/unifraud/internal/store"
 )
@@ -151,6 +152,11 @@ type handler struct {
 	// kill is called for every batch before it is written and after that:
 	// true ends the batch there with errKilled.
 	kill func(b *Batch, written bool) bool
+	// decide gives the decisions on a record; nil gives none.
+	decide func(record event.Record) [][]byte
+	// sparing tells that the handler makes no decision a reply has no room
+	// for.
+	sparing bool
 	// batches are the batches that were written, in order.
 	batches []*Batch
 	// written are the records of those batches, by their coordinates, with
@@ -173,8 +179,15 @@ func coordinates(topic string, partition int32, offset int64) string {
 	return fmt.Sprintf("%s/%d/%d", topic, partition, offset)
 }
 
-// handle writes one batch and answers it.
+// handle takes one batch, writes it and answers it.
 func (h *handler) handle(b *Batch) {
+	if b.Take() {
+		h.write(b)
+	}
+}
+
+// write writes one batch that is taken and answers it.
+func (h *handler) write(b *Batch) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.kill != nil && h.kill(b, false) {
@@ -185,14 +198,31 @@ func (h *handler) handle(b *Batch) {
 	for _, start := range b.Starts {
 		PutPosition(writes, b.Source, start)
 	}
-	results := make([]route.Result, len(b.Records))
+	results := make([]Result, len(b.Records))
 	var items []route.Item
 	for i, record := range b.Records {
-		results[i] = h.routes.Map(record)
-		if failure := results[i].Err; failure != nil {
+		mapped := h.routes.Map(record)
+		results[i] = Result{Outcome: mapped.Outcome, Err: mapped.Err}
+		if failure := mapped.Err; failure != nil {
 			PutDeadLetter(writes, DeadLetter{Record: record, Route: failure.Route, Error: failure.Error(), At: h.now()}, h.ttl)
 		}
-		items = append(items, results[i].Items...)
+		items = append(items, mapped.Items...)
+		for _, item := range mapped.Items {
+			if item.Event != nil {
+				results[i].Events++
+			} else {
+				results[i].Labels++
+			}
+		}
+		if h.decide != nil && b.Wants(i) {
+			for _, decision := range h.decide(record) {
+				if h.sparing && !b.Takes(i) {
+					b.Omitted(i)
+					continue
+				}
+				b.Decided(i, decision)
+			}
+		}
 		PutPosition(writes, b.Source, Position{Topic: record.Topic, Partition: record.Partition, Next: record.Offset + 1})
 	}
 	if err := h.store.Apply(context.Background(), writes); err != nil {

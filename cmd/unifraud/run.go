@@ -8,10 +8,12 @@ import (
 )
 
 // The exit codes. A script tells them apart without reading the text: 2
-// means "fix the call or the file".
+// means "fix the call or the file", 1 means "the call is right, it did not
+// work out".
 const (
-	exitOK    = 0
-	exitUsage = 2
+	exitOK      = 0
+	exitFailure = 1
+	exitUsage   = 2
 )
 
 // run executes one command and returns the exit code of the process. The
@@ -25,6 +27,8 @@ func run(args []string, stdout io.Writer, stderr io.Writer, lookupEnv func(strin
 		return exitUsage
 	}
 	switch args[0] {
+	case "run":
+		return runEngine(args[1:], stdout, stderr, lookupEnv, realSystem())
 	case "validate":
 		return runValidate(args[1:], stdout, stderr, lookupEnv)
 	case "version":

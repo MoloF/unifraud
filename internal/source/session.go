@@ -109,7 +109,7 @@ func (s *session) read(ctx context.Context, out chan<- *Batch) error {
 		fetches := s.poll(ctx)
 		step, err := s.handle(ctx, out, fetches)
 		s.client.AllowRebalance()
-		if errors.Is(err, errNotTaken) {
+		if errors.Is(err, ErrNotTaken) {
 			return nil
 		}
 		if err != nil || step == stepEnd {
@@ -260,7 +260,7 @@ func (s *session) deliver(ctx context.Context, out chan<- *Batch, records []even
 	for i := range records {
 		positions[partition{records[i].Topic, records[i].Partition}] = records[i].Offset + 1
 	}
-	results, err := newBatch(s.source.name, starts, records).deliver(ctx, out)
+	results, err := NewBatch(s.source.name, starts, records).Deliver(ctx, out)
 	if err != nil {
 		return err
 	}

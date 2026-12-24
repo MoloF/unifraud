@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// TimeLayout is how the engine writes a moment for people and for other
+// systems: RFC 3339 with milliseconds, for a time in UTC.
+const TimeLayout = "2006-01-02T15:04:05.000Z07:00"
+
 // The magnitude of a Unix time tells its unit: below millisFrom it is
 // seconds, then milliseconds, microseconds and, from nanosFrom, nanoseconds.
 const (
@@ -45,10 +49,30 @@ var timeShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}:\d{2}(\.\
 // ParseTime reads the time of an event or a label from a value of a record: a
 // string in one of the accepted forms, or Unix time given as a number or as a
 // string that is a number. The unit of Unix time follows from its magnitude.
-// The result is in UTC.
+// The result is in UTC and passes CheckYear.
 //
 // The error never quotes the value: it may be any field of a record.
 func ParseTime(value any) (time.Time, error) {
+	t, err := readTime(value)
+	if err == nil {
+		err = CheckYear(t)
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse time: %w", err)
+	}
+	return t, nil
+}
+
+// CheckYear returns an error for a moment that RFC 3339 has no form for: its
+// year in UTC is outside of 0000 to 9999. No message could carry it.
+func CheckYear(t time.Time) error {
+	if year := t.UTC().Year(); year < 0 || year > 9999 {
+		return errors.New("the year of the time is not from 0000 to 9999")
+	}
+	return nil
+}
+
+func readTime(value any) (time.Time, error) {
 	switch v := value.(type) {
 	case string:
 		return parseTimeString(v)
@@ -59,7 +83,7 @@ func ParseTime(value any) (time.Time, error) {
 	case float64:
 		return unixFromFloat(v)
 	}
-	return time.Time{}, fmt.Errorf("parse time: a value of type %T is not a time", value)
+	return time.Time{}, fmt.Errorf("a value of type %T is not a time", value)
 }
 
 func parseTimeString(s string) (time.Time, error) {
@@ -76,7 +100,7 @@ func parseTimeString(s string) (time.Time, error) {
 			}
 		}
 	}
-	return time.Time{}, errors.New("parse time: the string is not in a known time form")
+	return time.Time{}, errors.New("the string is not in a known time form")
 }
 
 // isNumber reports whether s is a decimal number from the first character to
@@ -132,7 +156,7 @@ func unixFromString(s string) (time.Time, error) {
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return time.Time{}, errors.New("parse time: the number is out of range")
+		return time.Time{}, errors.New("the number is out of range")
 	}
 	return unixFromFloat(f)
 }
@@ -157,10 +181,10 @@ func unixFromInt(n int64) time.Time {
 
 func unixFromFloat(f float64) (time.Time, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return time.Time{}, errors.New("parse time: the number is not finite")
+		return time.Time{}, errors.New("the number is not finite")
 	}
 	if f < math.MinInt64 || f >= math.MaxInt64 {
-		return time.Time{}, errors.New("parse time: the number is out of range")
+		return time.Time{}, errors.New("the number is out of range")
 	}
 	whole, fraction := math.Modf(f)
 	if fraction == 0 {

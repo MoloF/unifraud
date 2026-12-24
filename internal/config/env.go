@@ -18,8 +18,9 @@ func (e *lineError) Error() string {
 
 // breakingCharacters are the characters that can end a string of YAML in
 // quotes or change what it says. In single quotes any other value stays one
-// string.
-const breakingCharacters = "\n'\"\\"
+// string. YAML ends a line, and with it a comment or a value without quotes, at
+// any of the first five.
+const breakingCharacters = "\n\r\u0085\u2028\u2029'\"\\"
 
 // expandEnv substitutes environment variables in the text of a config:
 // ${VAR} gives the value of VAR, ${VAR:-default} gives the default when VAR

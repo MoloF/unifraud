@@ -76,7 +76,7 @@ func (c *copier) open() error {
 }
 
 // send puts copies of the failed records on their way and returns at once.
-func (c *copier) send(records []event.Record, results []route.Result) {
+func (c *copier) send(records []event.Record, results []Result) {
 	for i := range results {
 		if results[i].Outcome != route.Failed {
 			continue

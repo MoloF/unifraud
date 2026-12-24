@@ -36,17 +36,21 @@ func TestRun_exitCodes(t *testing.T) {
 		{"validate -h", []string{"validate", "-h"}, 0, "Usage: unifraud validate -c <file>"},
 		{"validate --help", []string{"validate", "--help"}, 0, "Usage: unifraud validate -c <file>"},
 		{"validate -h after a flag", []string{"validate", "-c", "nope.yaml", "-h"}, 0, "Usage: unifraud validate -c <file>"},
+		{"run -h", []string{"run", "-h"}, 0, "Usage: unifraud run -c <file>"},
 		{"version -h", []string{"version", "-h"}, 0, "Usage: unifraud version"},
 		{"version", []string{"version"}, 0, "unifraud dev none "},
 
 		{"no command", nil, 2, "Usage: unifraud <command> [flags]"},
 		{"unknown command", []string{"start"}, 2, `unknown command "start"`},
 		{"unknown flag instead of a command", []string{"--verbose"}, 2, `unknown command "--verbose"`},
-		{"run is not a command yet", []string{"run", "-c", "config.yaml"}, 2, `unknown command "run"`},
 		{"gen is not a command yet", []string{"gen", "--file", "-"}, 2, `unknown command "gen"`},
 		{"replay is not a command yet", []string{"replay", "--file", "-"}, 2, `unknown command "replay"`},
 		{"train is not a command yet", []string{"train", "--pipeline", "a"}, 2, `unknown command "train"`},
 		{"soak is not a command yet", []string{"soak"}, 2, `unknown command "soak"`},
+		{"unknown flag of run", []string{"run", "--port", "1"}, 2, "flag provided but not defined: -port"},
+		{"run without -c", []string{"run"}, 2, "flag -c is required"},
+		{"run with an argument", []string{"run", "-c", "nope.yaml", "more.yaml"}, 2, `unexpected argument "more.yaml"`},
+		{"run with a file that does not exist", []string{"run", "-c", "testdata/nope.yaml"}, 2, "testdata/nope.yaml: cannot read the file"},
 		{"unknown flag of validate", []string{"validate", "--strict"}, 2, "flag provided but not defined: -strict"},
 		{"unknown flag of validate after -c", []string{"validate", "-c", "nope.yaml", "-x"}, 2, "flag provided but not defined: -x"},
 		{"unknown flag of version", []string{"version", "--short"}, 2, "flag provided but not defined: -short"},
@@ -81,12 +85,12 @@ func TestRun_exitCodes(t *testing.T) {
 // The help names the commands the binary has and no other.
 func TestRun_helpNamesCommands(t *testing.T) {
 	_, stdout, _ := execute([]string{"help"}, noEnv)
-	for _, command := range []string{"validate", "version", "help"} {
+	for _, command := range []string{"run", "validate", "version", "help"} {
 		if !strings.Contains(stdout, "\n  "+command+" ") {
 			t.Errorf("the help does not name the command %s:\n%s", command, stdout)
 		}
 	}
-	for _, command := range []string{"run", "gen", "replay", "train", "soak"} {
+	for _, command := range []string{"gen", "replay", "train", "soak"} {
 		if strings.Contains(stdout, "\n  "+command+" ") {
 			t.Errorf("the help names the command %s, which the binary does not have:\n%s", command, stdout)
 		}

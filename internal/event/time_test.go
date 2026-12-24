@@ -12,6 +12,9 @@ func TestParseTime(t *testing.T) {
 	// The moment where a number stops being read in one unit and starts being
 	// read in the next one: 1e11 ms, 1e14 us and 1e17 ns are all this moment.
 	turn := time.Date(1973, 3, 3, 9, 46, 40, 0, time.UTC)
+	// The bounds of the years that RFC 3339 writes with four digits. No number
+	// comes to the upper one: every unit ends in the year 5138 or before.
+	yearZero, yearTenThousand := time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	cases := []struct {
 		name  string
@@ -64,6 +67,17 @@ func TestParseTime(t *testing.T) {
 		{"negative seconds", int64(-1), time.Date(1969, 12, 31, 23, 59, 59, 0, time.UTC)},
 		{"negative milliseconds", int64(-100_000_000_000), time.UnixMilli(-100_000_000_000).UTC()},
 		{"negative fraction", -0.5, time.Date(1969, 12, 31, 23, 59, 59, 500_000_000, time.UTC)},
+		{"smallest int64 is nanoseconds", int64(math.MinInt64), time.Unix(0, math.MinInt64).UTC()},
+
+		{"first moment", "0000-01-01T00:00:00Z", yearZero},
+		{"first moment by an offset", "0000-01-01T03:00:00+03:00", yearZero},
+		{"first moment as seconds", int64(-62_167_219_200), yearZero},
+		{"first moment as seconds in a string", "-62167219200", yearZero},
+		{"first moment as seconds in a float64", -62_167_219_200.0, yearZero},
+		{"first moment as milliseconds", int64(-62_167_219_200_000), yearZero},
+		{"first moment as microseconds", int64(-62_167_219_200_000_000), yearZero},
+		{"last moment", "9999-12-31T23:59:59.999999999Z", yearTenThousand.Add(-time.Nanosecond)},
+		{"last second by an offset", "9999-12-31T22:59:59-01:00", yearTenThousand.Add(-time.Second)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,6 +119,15 @@ func TestParseTime_notATime(t *testing.T) {
 		{"comma as point", "1772529300,25"},
 		{"infinity as string", "inf"},
 		{"number too large", "1e30"},
+		{"year below zero by an offset", "0000-01-01T00:00:00+00:01"},
+		{"year below zero in seconds", int64(-62_167_219_201)},
+		{"year below zero in seconds as int", -99_999_999_999},
+		{"year below zero in seconds as string", "-62167219201"},
+		{"year below zero in seconds with a fraction", -62_167_219_200.5},
+		{"year below zero in milliseconds", int64(-62_167_219_200_001)},
+		{"year below zero in microseconds", int64(-62_167_219_200_000_001)},
+		{"year of five digits", "10000-01-01"},
+		{"year of five digits by an offset", "9999-12-31T23:59:59-00:01"},
 		{"not a number", math.NaN()},
 		{"infinity", math.Inf(1)},
 		{"float out of range", 1e30},
