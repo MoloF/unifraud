@@ -100,6 +100,10 @@ type owner struct {
 type cached struct {
 	key   string
 	state *State
+	// storeKey is the key of the state in the storage. The events of the key
+	// share it: the ID of an entity may be long, and one record may give
+	// thousands of its events.
+	storeKey []byte
 	// size is the length of the last encoded value: the next one is about as
 	// long.
 	size int
@@ -136,7 +140,7 @@ func (s *Shard) Apply(ctx context.Context, key string, ev *event.Event) (Applied
 	entry.size = len(value)
 	s.uncommitted[s.pipeline.owner(key)] = value
 	return Applied{
-		StoreKey: s.pipeline.StoreKey(key),
+		StoreKey: entry.storeKey,
 		Value:    value,
 		State:    entry.state,
 		Vector:   vector,
@@ -152,14 +156,14 @@ func (s *Shard) get(ctx context.Context, key string) (*cached, error) {
 		s.recent.MoveToFront(element)
 		return element.Value.(*cached), nil
 	}
-	entry := &cached{key: key}
+	entry := &cached{key: key, storeKey: s.pipeline.StoreKey(key)}
 	var err error
 	if value, ok := s.uncommitted[s.pipeline.owner(key)]; ok {
 		if entry.state, err = s.pipeline.decode(value); err != nil {
 			return nil, s.pipeline.readError(key, err)
 		}
 		entry.size = len(value)
-	} else if entry.state, entry.size, err = s.pipeline.load(ctx, s.store, key); err != nil {
+	} else if entry.state, entry.size, err = s.pipeline.load(ctx, s.store, key, entry.storeKey); err != nil {
 		return nil, err
 	}
 	if entry.state == nil {

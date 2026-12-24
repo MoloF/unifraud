@@ -875,14 +875,13 @@ func TestRead_valueOfVariableInQuotes(t *testing.T) {
 	}
 }
 
-// What the check leaves to the mechanisms of the sections of policies and
-// outputs: a rule that ties several of their keys together passes here.
+// What the check leaves to the mechanism of the section of outputs: a rule that
+// ties several of its keys together passes here.
 func TestRead_rulesOfMechanismsAreNotChecked(t *testing.T) {
 	cases := []struct {
 		name string
 		text string
 	}{
-		{"flag_at above act_at", "pipelines:\n  - name: a\n    entity_type: user\n    policy: {flag_at: 0.9, act_at: 0.5}\n"},
 		{"kafka output without a topic", "outputs:\n  - {name: out, type: kafka}\n"},
 		{"unknown kind of a reason", "outputs:\n  - {name: out, type: stdout, kinds: [nosuch]}\n"},
 	}

@@ -36,9 +36,15 @@ func TestPartSize(t *testing.T) {
 // never meets another.
 func TestKey_prefixesOfKinds(t *testing.T) {
 	want := map[string]string{
-		string(Key(PrefixState, "user-orders", "entity", "1042")):  "s/user-orders/entity/1042",
-		string(Key(PrefixOffset, "main", "shop/orders", "3")):      "o/main/shop%2Forders/3",
-		string(Key(PrefixDLQ, "17", "main", "orders", "3", "120")): "q/17/main/orders/3/120",
+		string(Key(PrefixState, "user-orders", "entity", "1042")):   "s/user-orders/entity/1042",
+		string(Key(PrefixOffset, "main", "shop/orders", "3")):       "o/main/shop%2Forders/3",
+		string(Key(PrefixDLQ, "17", "main", "orders", "3", "120")):  "q/17/main/orders/3/120",
+		string(Key(PrefixDecision, "user-orders", "id-1")):          "d/user-orders/id-1",
+		string(Key(PrefixDecisionIndex, "user-orders", "a/b", "1")): "de/user-orders/a%2Fb/1",
+		string(Key(PrefixHours, "user-orders", "2026031409")):       "n/user-orders/2026031409",
+		string(Key(PrefixOverlay, "user-orders")):                   "r/user-orders",
+		string(Key(PrefixOverlayHistory, "user-orders", "7")):       "rh/user-orders/7",
+		string(Key(PrefixPolicy, "user-orders")):                    "p/user-orders",
 	}
 	for got, key := range want {
 		if got != key {

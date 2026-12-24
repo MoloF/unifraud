@@ -92,6 +92,8 @@ func TestOpenBadger_failure(t *testing.T) {
 		{"memtable that Badger cannot address", with(func(o *BadgerOptions) { o.MemtableMB = 2048 })},
 		{"block cache of zero", with(func(o *BadgerOptions) { o.BlockCacheMB = 0 })},
 		{"block cache past int64", with(func(o *BadgerOptions) { o.BlockCacheMB = 1 << 45 })},
+		{"block cache whose counters no memory holds", with(func(o *BadgerOptions) { o.BlockCacheMB = 1 << 39 })},
+		{"block cache above a terabyte", with(func(o *BadgerOptions) { o.BlockCacheMB = 1<<20 + 1 })},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

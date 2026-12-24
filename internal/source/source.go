@@ -98,7 +98,7 @@ func (b *base) Counts() Counts {
 // the log of the records that went to the DLQ: where the first of them is and
 // on which route and field it failed. The text of the error may cite the
 // record, so it stays in the storage.
-func (b *base) count(records []event.Record, results []route.Result) {
+func (b *base) count(records []event.Record, results []Result) {
 	failed, first := 0, 0
 	for i := range results {
 		switch results[i].Outcome {

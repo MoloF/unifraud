@@ -153,6 +153,10 @@ func TestIngest_records(t *testing.T) {
 			answer: `{"records":0,"events":0,"labels":0,"skipped":0,"dlq":0}`,
 		},
 		{
+			name: "no lines, with the decisions", target: "shop.orders?sync=1", body: "\n", headers: []string{"Content-Type", ndjson},
+			answer: `{"records":0,"events":0,"labels":0,"skipped":0,"dlq":0,"decisions":[],"decisions_omitted":0}`,
+		},
+		{
 			name: "broken body", target: "shop.orders", body: "\xff{",
 			answer: `{"records":1,"events":0,"labels":0,"skipped":0,"dlq":1}`,
 			want:   []event.Record{record(0, "\xff{")},
@@ -160,7 +164,7 @@ func TestIngest_records(t *testing.T) {
 		{
 			name: "headers", target: "shop.orders?sync=1", body: "{\"id\": 1}\n{\"id\": 2}",
 			headers: []string{"Content-Type", ndjson, "X-Record-X-Event-Id", "evt-7f3a", "x-record-a", "1", "X-RECORD-A", "2", "X-Record-", "none", "X-Other", "none"},
-			answer:  `{"records":2,"events":2,"labels":0,"skipped":0,"dlq":0}`,
+			answer:  `{"records":2,"events":2,"labels":0,"skipped":0,"dlq":0,"decisions":[],"decisions_omitted":0}`,
 			want: []event.Record{
 				with(record(0, `{"id": 1}`), func(r *event.Record) { r.Headers = map[string]string{"x-event-id": "evt-7f3a", "a": "2"} }),
 				with(record(1, `{"id": 2}`), func(r *event.Record) { r.Headers = map[string]string{"x-event-id": "evt-7f3a", "a": "2"} }),
@@ -467,9 +471,14 @@ func TestIngest_unavailable(t *testing.T) {
 	}{
 		{"the batch fails", func(_ *intake, b *Batch) { b.Fail(broken) }, broken, http.StatusServiceUnavailable},
 		{"the process stops and the batch is written", func(n *intake, b *Batch) {
+			b.Take()
+			n.running.cancel()
+			n.handler.write(b)
+		}, nil, http.StatusOK},
+		{"the process stops before the batch is taken", func(n *intake, b *Batch) {
 			n.running.cancel()
 			n.handler.handle(b)
-		}, nil, http.StatusOK},
+		}, nil, http.StatusServiceUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

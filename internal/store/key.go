@@ -13,6 +13,23 @@ const (
 	// PrefixDLQ starts the keys of the records whose mapping failed:
 	// q/<t>/<source>/<topic>/<partition>/<offset>.
 	PrefixDLQ = "q"
+	// PrefixDecision starts the keys of decisions: d/<pipeline>/<id>.
+	PrefixDecision = "d"
+	// PrefixDecisionIndex starts the keys that find the decisions of an
+	// entity: de/<pipeline>/<key>/<id>. The values are empty.
+	PrefixDecisionIndex = "de"
+	// PrefixHours starts the keys of the counters of a pipeline for an hour:
+	// n/<pipeline>/<yyyymmddhh>.
+	PrefixHours = "n"
+	// PrefixOverlay starts the keys of the overlays of rules that hold now:
+	// r/<pipeline>.
+	PrefixOverlay = "r"
+	// PrefixOverlayHistory starts the keys of every version of an overlay:
+	// rh/<pipeline>/<version>.
+	PrefixOverlayHistory = "rh"
+	// PrefixPolicy starts the keys of the overrides of policies:
+	// p/<pipeline>.
+	PrefixPolicy = "p"
 )
 
 // partEscaper keeps "/" of the data apart from "/" of a key. "%" is escaped

@@ -594,7 +594,7 @@ func TestCopier_tooBig(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer copies.close()
-	copies.send([]event.Record{{Value: make([]byte, maxCopiesSize+1)}}, []route.Result{{Outcome: route.Failed, Err: &route.Error{Err: errors.New("x")}}})
+	copies.send([]event.Record{{Value: make([]byte, maxCopiesSize+1)}}, []Result{{Outcome: route.Failed, Err: &route.Error{Err: errors.New("x")}}})
 	lines := log.lines("copies of DLQ records are not sent")
 	if len(lines) != 1 || !strings.Contains(lines[0], `"error":"the copy does not fit into the limits of 1000 records and 16 MiB"`) {
 		t.Errorf("lines of the log: %v", lines)
@@ -628,12 +628,12 @@ func TestCopier_limits(t *testing.T) {
 				t.Fatalf("open: %v", err)
 			}
 			record := event.Record{Value: make([]byte, tt.size)}
-			failed := route.Result{Outcome: route.Failed, Err: &route.Error{Err: errors.New("x")}}
+			failed := Result{Outcome: route.Failed, Err: &route.Error{Err: errors.New("x")}}
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			started := time.Now()
 			for range 2 * maxCopies {
-				copies.send([]event.Record{record}, []route.Result{failed})
+				copies.send([]event.Record{record}, []Result{failed})
 			}
 			if took := time.Since(started); took > copyTimeout/2 {
 				t.Errorf("sending took %v: it waits for the broker", took)

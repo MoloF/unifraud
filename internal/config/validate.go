@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -13,21 +14,39 @@ import (
 	"github.com/MoloF/unifraud/internal/exprx"
 )
 
-// The names of sources, routes, pipelines, outputs and rules go into the
-// keys of the storage, the labels of metrics and the paths of the API. The
-// name of a feature is an identifier in expressions.
+// NamePattern is what the names of sources, routes, pipelines, outputs and
+// rules look like: they go into the keys of the storage, the labels of metrics
+// and the paths of the API. The name of a feature is an identifier in
+// expressions.
 const (
-	namePatternText        = `[a-z][a-z0-9_-]{0,62}`
+	NamePattern            = `[a-z][a-z0-9_-]{0,62}`
 	featureNamePatternText = `[a-zA-Z_][a-zA-Z0-9_]{0,62}`
 )
 
 var (
-	namePattern        = regexp.MustCompile(`^` + namePatternText + `$`)
+	namePattern        = regexp.MustCompile(`^` + NamePattern + `$`)
 	featureNamePattern = regexp.MustCompile(`^` + featureNamePatternText + `$`)
 )
 
+// ValidName reports whether a text follows NamePattern.
+func ValidName(name string) bool {
+	return namePattern.MatchString(name)
+}
+
 // maxPort is the largest number of a TCP port.
 const maxPort = 65535
+
+const (
+	// maxTopicSize is the longest name of a topic Kafka knows, in bytes.
+	maxTopicSize = 249
+	// maxGroupSize is the longest name of a group the Kafka client takes, in
+	// bytes.
+	maxGroupSize = 16382
+)
+
+// hostName is what the name of a host is written with. Whether there is such a
+// host is seen at the start only.
+var hostName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // The closed sets of values, in the order the spec gives them: a problem
 // lists them in this order.
@@ -89,6 +108,12 @@ const (
 	minWindow  = time.Second
 	maxWindow  = 366 * day
 	minDLQTTL  = time.Minute
+
+	minDecisionTTL = time.Minute
+
+	// maxWorkers is far above the cores of a machine. The loop holds the
+	// events of a record or more for every worker at once.
+	maxWorkers = 1024
 )
 
 const (
@@ -159,15 +184,19 @@ type fieldOutcome struct {
 // compilation of every expression in its scope and the definitions of
 // features.
 //
-// Sources and routes are checked in full here, with the rules that tie them
-// together. The rules that tie together the keys of a policy or an output
-// belong to the mechanisms of those sections and are not here.
+// Sources, routes and pipelines are checked in full here, with the rules that
+// tie their keys together. The rules that tie together the keys of an output
+// belong to the mechanism of that section and are not here.
 func validate(doc *document) []Problem {
 	v := newValidator(doc)
 	v.problems = append(v.problems, doc.unread...)
 	c := &doc.config
+	if reason := listenProblem(c.Server.Listen); reason != "" {
+		v.add("server.listen", reason)
+	}
 	v.storage(&c.Storage)
 	v.positive("engine.max_batch", c.Engine.MaxBatch)
+	v.within("engine.workers", c.Engine.Workers, 0, maxWorkers)
 	v.sources(c.Sources, c.Routes)
 	v.routes(c.Routes, c.Sources)
 	v.pipelines(c.Pipelines)
@@ -179,10 +208,21 @@ func (v *validator) add(key string, reason string) {
 	v.problems = append(v.problems, Problem{Key: key, Reason: reason})
 }
 
-// storage checks the numbers that have to be there for the storage to open,
-// for the cache to hold a state and for a record in the DLQ to live long
-// enough to be read.
+// storage checks that the storage has a directory, and the numbers that have to
+// be there for it to open, for the cache to hold a state and for a decision and
+// a record in the DLQ to live long enough to be read.
 func (v *validator) storage(storage *Storage) {
+	switch {
+	case storage.InMemory:
+		// The storage in memory has no directory.
+	case storage.Path == "":
+		v.add("storage.path", "is empty")
+	case strings.ContainsRune(storage.Path, 0):
+		v.add("storage.path", "holds a zero byte: no path has one")
+	}
+	if key := "storage.decision_ttl"; !v.unread[key] && storage.DecisionTTL < minDecisionTTL {
+		v.add(key, "out of range: expected 1m or more")
+	}
 	if key := "storage.dlq_ttl"; !v.unread[key] && storage.DLQTTL < minDLQTTL {
 		v.add(key, "out of range: expected 1m or more")
 	}
@@ -191,12 +231,34 @@ func (v *validator) storage(storage *Storage) {
 	v.positive("storage.cache_entities", storage.CacheEntities)
 }
 
+// listenProblem returns what is wrong with the address of the HTTP server, or
+// an empty string: it is a host, which may be left out, a colon and the number
+// of a port, 0 for any free one. The name of a service in the place of the
+// number is a problem: which names there are depends on the machine, and the
+// check would say nothing about the start on another one.
+//
+// The reason does not quote the address: it may come from a variable of the
+// environment.
+func listenProblem(address string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "is not an address: expected <host>:<port> or :<port>, an IPv6 address in brackets"
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return fmt.Sprintf("the port is not a number from 0 to %d", maxPort)
+	}
+	if _, err := netip.ParseAddr(host); err != nil && host != "" && !hostName.MatchString(host) {
+		return "the host is neither an IP address nor the name of a host"
+	}
+	return ""
+}
+
 func (v *validator) sources(sources []Source, routes []Route) {
 	names := make(map[string]string)
 	for i := range sources {
 		source := &sources[i]
 		at := fmt.Sprintf("sources[%d]", i)
-		v.name(at, source.Name, namePattern, namePatternText, names)
+		v.name(at, source.Name, namePattern, NamePattern, names)
 		if source.Name == builtinSourceName {
 			v.add(at+".name", fmt.Sprintf("%q is the name of the built-in HTTP intake", builtinSourceName))
 		}
@@ -213,7 +275,9 @@ func (v *validator) sources(sources []Source, routes []Route) {
 		if source.Group == "" {
 			v.add(at+".group", "is empty")
 		}
-		v.noneEmpty(at+".topics", source.Topics)
+		v.atMost(at+".group", len(source.Group), maxGroupSize)
+		v.topics(at+".topics", source.Topics)
+		v.atMost(at+".dlq_topic", len(source.DLQTopic), maxTopicSize)
 		v.oneOf(at+".start", source.Start, sourceStarts)
 		v.sasl(at+".sasl", source.SASL)
 		v.subscription(at, source, routes)
@@ -261,6 +325,22 @@ func brokerProblem(address string) string {
 	return ""
 }
 
+// topics checks a list of names of topics and of patterns for them. In a pattern
+// every character but "*" stands for itself, and "*" may stand for none.
+func (v *validator) topics(at string, topics []string) {
+	v.noneEmpty(at, topics)
+	for i, topic := range topics {
+		v.atMost(fmt.Sprintf("%s[%d]", at, i), len(topic)-strings.Count(topic, "*"), maxTopicSize)
+	}
+}
+
+// atMost checks the size of a text in bytes.
+func (v *validator) atMost(key string, size, limit int) {
+	if size > limit {
+		v.add(key, fmt.Sprintf("too long: it takes %d bytes, the limit is %d", size, limit))
+	}
+}
+
 // subscription checks that a source has something to read and does not read
 // the copies it writes to its own dlq_topic: a record that does not map would
 // go around forever.
@@ -305,11 +385,11 @@ func (v *validator) routes(routes []Route, sources []Source) {
 	for i := range routes {
 		route := &routes[i]
 		at := fmt.Sprintf("routes[%d]", i)
-		v.name(at, route.Name, namePattern, namePatternText, names)
+		v.name(at, route.Name, namePattern, NamePattern, names)
 		if len(route.Topics) == 0 {
 			v.add(at+".topics", "is required: a list of topics")
 		}
-		v.noneEmpty(at+".topics", route.Topics)
+		v.topics(at+".topics", route.Topics)
 		if route.Source != "" && !known[route.Source] {
 			v.add(at+".source", fmt.Sprintf("unknown source %q", route.Source))
 		}
@@ -413,7 +493,7 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 	for i := range pipelines {
 		pipeline := &pipelines[i]
 		at := fmt.Sprintf("pipelines[%d]", i)
-		v.name(at, pipeline.Name, namePattern, namePatternText, names)
+		v.name(at, pipeline.Name, namePattern, NamePattern, names)
 		v.pipelineKey(at, pipeline)
 		if err := checkSize(pipeline.Label, MaxNameSize); err != nil {
 			v.add(at+".label", err.Error())
@@ -428,8 +508,28 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 
 		v.oneOf(at+".model.algo", pipeline.Model.Algo, algorithms)
 		v.oneOf(at+".policy.mode", string(pipeline.Policy.Mode), modes)
+		if key, reason := CheckThresholds(pipeline.Policy.FlagAt, pipeline.Policy.ActAt); key != "" {
+			v.add(at+".policy."+key, reason)
+		}
 		v.oneOf(at+".emit", pipeline.Emit, emits)
 	}
+}
+
+// CheckThresholds checks that 0 < flag_at <= act_at <= 1. It returns the key
+// that breaks the rule and what is wrong with it, or two empty strings. The
+// thresholds of the file and the ones that stand in the storage over them go
+// through the same check.
+func CheckThresholds(flagAt, actAt float64) (key, reason string) {
+	// Written so that a threshold that is not a number does not pass.
+	switch {
+	case !(flagAt > 0):
+		return "flag_at", "out of range: expected more than 0"
+	case !(actAt <= 1):
+		return "act_at", "out of range: expected 1 or less"
+	case !(flagAt <= actAt):
+		return "flag_at", fmt.Sprintf("out of range: expected no more than act_at, which is %v", actAt)
+	}
+	return "", ""
 }
 
 // pipelineKey checks the key of a pipeline. With the key "entity" the type
@@ -592,7 +692,7 @@ func (v *validator) rules(at string, rules []Rule, places map[string]int) {
 	for i := range rules {
 		rule := &rules[i]
 		item := fmt.Sprintf("%s[%d]", at, i)
-		v.name(item, rule.Name, namePattern, namePatternText, names)
+		v.name(item, rule.Name, namePattern, NamePattern, names)
 		if v.doc.set[item+".when"] {
 			v.expression(item+".when", rule.When, exprx.ScopeRule, unknown)
 		} else {
@@ -614,7 +714,7 @@ func (v *validator) outputs(outputs []Output, pipelines []Pipeline) {
 	for i := range outputs {
 		output := &outputs[i]
 		at := fmt.Sprintf("outputs[%d]", i)
-		v.name(at, output.Name, namePattern, namePatternText, names)
+		v.name(at, output.Name, namePattern, NamePattern, names)
 		v.requiredOneOf(at+".type", output.Type, outputTypes)
 		for j, pipeline := range output.Pipelines {
 			if !known[pipeline] {

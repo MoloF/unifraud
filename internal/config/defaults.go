@@ -47,7 +47,9 @@ const (
 	// gives interval_cv a value near 1.
 	defaultFeatureIntervalCV = 1.0
 
-	defaultRuleLevel = event.LevelFlag
+	// DefaultRuleLevel is the level of a rule that names none, in the file and
+	// in an overlay alike.
+	DefaultRuleLevel = event.LevelFlag
 
 	defaultAlgo             = "auto"
 	defaultAutoPromoteFirst = true
@@ -169,7 +171,7 @@ func applyPipelineDefaults(doc *document, pipeline *Pipeline, at string) {
 	}
 
 	for i := range pipeline.Rules {
-		byDefault(doc, fmt.Sprintf("%s.rules[%d].level", at, i), &pipeline.Rules[i].Level, defaultRuleLevel)
+		byDefault(doc, fmt.Sprintf("%s.rules[%d].level", at, i), &pipeline.Rules[i].Level, DefaultRuleLevel)
 	}
 
 	model := &pipeline.Model

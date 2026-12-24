@@ -7,14 +7,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"maps"
+	"errors"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -69,14 +67,15 @@ func TestKafka_saslRefused(t *testing.T) {
 				checkGoroutines(t)
 				c, topic := newClosedCluster(t, mechanism)
 				c.produce(topic, 0, 3)
-				if tt.answers {
-					c.fake.ControlKey(int16(kmsg.SASLAuthenticate), func(request kmsg.Request) (kmsg.Response, error, bool) {
-						c.fake.KeepControl()
-						response := request.ResponseKind().(*kmsg.SASLAuthenticateResponse)
-						response.ErrorCode = kerr.SaslAuthenticationFailed.Code
-						return response, nil, true
-					})
-				}
+				c.fake.ControlKey(int16(kmsg.SASLAuthenticate), func(request kmsg.Request) (kmsg.Response, error, bool) {
+					c.fake.KeepControl()
+					if !tt.answers {
+						return nil, errors.New("hang up"), true
+					}
+					response := request.ResponseKind().(*kmsg.SASLAuthenticateResponse)
+					response.ErrorCode = kerr.SaslAuthenticationFailed.Code
+					return response, nil, true
+				})
 				wrong := "wrong-" + password
 				s := newSetup(t, c, "    topics: ["+topic+"]\n    dlq_topic: copies\n    sasl: {mechanism: "+mechanism+", username: engine, password: "+wrong+"}", routesOfTests)
 				s.options = quick
@@ -398,8 +397,7 @@ func TestSubscription(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			topics, _ := client.OptValue(kgo.ConsumeTopics).(map[string]*regexp.Regexp)
-			got := slices.Sorted(maps.Keys(topics))
+			got, _ := client.OptValue(kgo.ConsumeTopics).([]string)
 			if regex := client.OptValue(kgo.ConsumeRegex); !reflect.DeepEqual(got, tt.want) || regex != tt.regex {
 				t.Errorf("got %q, regular expressions %v, want %q, %v", got, regex, tt.want, tt.regex)
 			}
