@@ -1,6 +1,6 @@
 ---
 id: MEC-DEPLOY
-rev: 3
+rev: 4
 class: canon
 tier: 2
 title: "Поставка"
@@ -111,7 +111,7 @@ docker compose --profile kafka --profile demo up    # стенд целиком
 | --- | --- |
 | `build` | Собирает бинарник в `bin/unifraud` |
 | `test` | `go test -race ./...` |
-| `test-kafka` | `go test -race -tags=kafka ./...`: интеграционные тесты под build-тегом `kafka`. Адрес брокера — из `UNIFRAUD_KAFKA_BROKERS`, по умолчанию `localhost:9092`; без доступного брокера цель завершается ошибкой, а не пропуском |
+| `test-kafka` | `go test -race -tags=kafka -count=1 ./...`: интеграционные тесты под build-тегом `kafka`. `-count=1` отключает кэш результатов: иначе повторный запуск был бы зелёным и без брокера. Адрес брокера — из `UNIFRAUD_KAFKA_BROKERS`, по умолчанию `localhost:9092`; без доступного брокера цель завершается ошибкой, а не пропуском |
 | `lint` | `go vet ./...` |
 | `demo` | Поднимает стенд: `docker compose --profile kafka --profile demo up --build` |
 | `soak` | Поднимает брокер профиля `kafka` и запускает `unifraud soak` |
