@@ -1,6 +1,6 @@
 ---
 id: MEC-STORE
-rev: 7
+rev: 8
 class: canon
 tier: 2
 title: "Хранилище"
@@ -73,7 +73,7 @@ Badger хранит значения в value log и место сам не во
 | `d/` | Решение | `storage.decision_ttl` | MEC-DECISION |
 | `de/` | Индекс решений по сущности | `storage.decision_ttl` | MEC-DECISION |
 | `c/` | Кейс | Открытый — без срока; закрытый — `storage.decision_ttl` | MEC-CASES |
-| `co/` | Указатель пары (пайплайн, ключ) на её последний кейс | Уходит вместе с кейсом | MEC-CASES |
+| `co/` | Указатель пары (пайплайн, поле `key`, ключ) на её последний кейс | Уходит вместе с кейсом | MEC-CASES |
 | `lj/` | Журнал лейблов | — | MEC-LABELS |
 | `lc/` | Текущее значение лейбла | — | MEC-LABELS |
 | `v/` | Выборка: резервуар векторов и снимки с истиной | — | MEC-SAMPLES |
