@@ -62,7 +62,7 @@ type base struct {
 	name     string
 	store    store.Store
 	maxBatch int
-	log      *sparseLog
+	log      *SparseLog
 	now      func() time.Time
 
 	skipped    atomic.Uint64
@@ -75,7 +75,7 @@ func (b *base) init(name string, options Options) {
 	b.name = name
 	b.store = options.Store
 	b.maxBatch = options.MaxBatch
-	b.log = newSparseLog(options.Log.With(slog.String("source", name)), options.Now)
+	b.log = NewSparseLog(options.Log.With(slog.String("source", name)), options.Now)
 	b.now = options.Now
 }
 
@@ -98,7 +98,7 @@ func (b *base) Counts() Counts {
 // the log of the records that went to the DLQ: where the first of them is and
 // on which route and field it failed. The text of the error may cite the
 // record, so it stays in the storage.
-func (b *base) count(records []event.Record, results []route.Result) {
+func (b *base) count(records []event.Record, results []Result) {
 	failed, first := 0, 0
 	for i := range results {
 		switch results[i].Outcome {
@@ -116,7 +116,7 @@ func (b *base) count(records []event.Record, results []route.Result) {
 	}
 	b.dlq.Add(uint64(failed))
 	record := &records[first]
-	b.log.write(slog.LevelWarn, "records went to the DLQ", failed,
+	b.log.Write(slog.LevelWarn, "records went to the DLQ", failed,
 		slog.Any("first", results[first].Err),
 		slog.String("topic", record.Topic),
 		slog.Int("partition", int(record.Partition)),

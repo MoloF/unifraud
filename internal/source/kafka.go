@@ -70,7 +70,7 @@ func NewKafka(source *config.Source, topics []string, options Options) (*Kafka, 
 	}
 	k.init(source.Name, options)
 
-	connect, err := connection(source, k.log)
+	connect, err := Connection(source.Brokers, source.SASL, source.TLS, k.log)
 	if err != nil {
 		return nil, fmt.Errorf("source %s: %w", source.Name, err)
 	}

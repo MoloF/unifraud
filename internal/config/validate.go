@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,21 +15,39 @@ import (
 	"github.com/MoloF/unifraud/internal/exprx"
 )
 
-// The names of sources, routes, pipelines, outputs and rules go into the
-// keys of the storage, the labels of metrics and the paths of the API. The
-// name of a feature is an identifier in expressions.
+// NamePattern is what the names of sources, routes, pipelines, outputs and
+// rules look like: they go into the keys of the storage, the labels of metrics
+// and the paths of the API. The name of a feature is an identifier in
+// expressions.
 const (
-	namePatternText        = `[a-z][a-z0-9_-]{0,62}`
+	NamePattern            = `[a-z][a-z0-9_-]{0,62}`
 	featureNamePatternText = `[a-zA-Z_][a-zA-Z0-9_]{0,62}`
 )
 
 var (
-	namePattern        = regexp.MustCompile(`^` + namePatternText + `$`)
+	namePattern        = regexp.MustCompile(`^` + NamePattern + `$`)
 	featureNamePattern = regexp.MustCompile(`^` + featureNamePatternText + `$`)
 )
 
+// ValidName reports whether a text follows NamePattern.
+func ValidName(name string) bool {
+	return namePattern.MatchString(name)
+}
+
 // maxPort is the largest number of a TCP port.
 const maxPort = 65535
+
+const (
+	// maxTopicSize is the longest name of a topic Kafka knows, in bytes.
+	maxTopicSize = 249
+	// maxGroupSize is the longest name of a group the Kafka client takes, in
+	// bytes.
+	maxGroupSize = 16382
+)
+
+// hostName is what the name of a host is written with. Whether there is such a
+// host is seen at the start only.
+var hostName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // The closed sets of values, in the order the spec gives them: a problem
 // lists them in this order.
@@ -37,10 +57,35 @@ var (
 	saslMechanisms = []string{"plain", "scram-sha-256", "scram-sha-512"}
 	transforms     = []string{TransformLog1p}
 	ruleLevels     = ruleLevelNames()
-	algorithms     = []string{"auto", "iforest", "gbdt", "remote", "none"}
+	algorithms     = []string{AlgoAuto, AlgoIForest, AlgoGBDT, AlgoRemote, AlgoNone}
 	modes          = modeNames()
-	emits          = []string{"flagged", "all"}
-	outputTypes    = []string{"kafka", "webhook", "file", "stdout"}
+	emits          = []string{"flagged", EmitAll}
+	outputTypes    = []string{OutputKafka, OutputWebhook, OutputFile, OutputStdout}
+	// messageKinds are the kinds a filter of an output may name.
+	messageKinds = []string{"decision", "case", "verdict"}
+)
+
+// EmitAll is the value of emit that sends out every decision of a pipeline.
+const EmitAll = "all"
+
+// The values of model.algo.
+const (
+	// AlgoAuto trains iforest until there are positive samples enough for gbdt.
+	AlgoAuto    = "auto"
+	AlgoIForest = "iforest"
+	AlgoGBDT    = "gbdt"
+	// AlgoRemote is a model of an external service.
+	AlgoRemote = "remote"
+	// AlgoNone turns the models of a pipeline off.
+	AlgoNone = "none"
+)
+
+// The types of an output.
+const (
+	OutputKafka   = "kafka"
+	OutputWebhook = "webhook"
+	OutputFile    = "file"
+	OutputStdout  = "stdout"
 )
 
 // ruleLevelNames are the levels a rule may ask of a decision: every level but
@@ -89,6 +134,12 @@ const (
 	minWindow  = time.Second
 	maxWindow  = 366 * day
 	minDLQTTL  = time.Minute
+
+	minDecisionTTL = time.Minute
+
+	// maxWorkers is far above the cores of a machine. The loop holds the
+	// events of a record or more for every worker at once.
+	maxWorkers = 1024
 )
 
 const (
@@ -159,15 +210,18 @@ type fieldOutcome struct {
 // compilation of every expression in its scope and the definitions of
 // features.
 //
-// Sources and routes are checked in full here, with the rules that tie them
-// together. The rules that tie together the keys of a policy or an output
-// belong to the mechanisms of those sections and are not here.
+// The rules that tie the keys of an item together are here too: what passes is
+// what the engine starts with.
 func validate(doc *document) []Problem {
 	v := newValidator(doc)
 	v.problems = append(v.problems, doc.unread...)
 	c := &doc.config
+	if reason := listenProblem(c.Server.Listen); reason != "" {
+		v.add("server.listen", reason)
+	}
 	v.storage(&c.Storage)
 	v.positive("engine.max_batch", c.Engine.MaxBatch)
+	v.within("engine.workers", c.Engine.Workers, 0, maxWorkers)
 	v.sources(c.Sources, c.Routes)
 	v.routes(c.Routes, c.Sources)
 	v.pipelines(c.Pipelines)
@@ -179,10 +233,21 @@ func (v *validator) add(key string, reason string) {
 	v.problems = append(v.problems, Problem{Key: key, Reason: reason})
 }
 
-// storage checks the numbers that have to be there for the storage to open,
-// for the cache to hold a state and for a record in the DLQ to live long
-// enough to be read.
+// storage checks that the storage has a directory, and the numbers that have to
+// be there for it to open, for the cache to hold a state and for a decision and
+// a record in the DLQ to live long enough to be read.
 func (v *validator) storage(storage *Storage) {
+	switch {
+	case storage.InMemory:
+		// The storage in memory has no directory.
+	case storage.Path == "":
+		v.add("storage.path", "is empty")
+	case strings.ContainsRune(storage.Path, 0):
+		v.add("storage.path", "holds a zero byte: no path has one")
+	}
+	if key := "storage.decision_ttl"; !v.unread[key] && storage.DecisionTTL < minDecisionTTL {
+		v.add(key, "out of range: expected 1m or more")
+	}
 	if key := "storage.dlq_ttl"; !v.unread[key] && storage.DLQTTL < minDLQTTL {
 		v.add(key, "out of range: expected 1m or more")
 	}
@@ -191,32 +256,61 @@ func (v *validator) storage(storage *Storage) {
 	v.positive("storage.cache_entities", storage.CacheEntities)
 }
 
+// listenProblem returns what is wrong with the address of the HTTP server, or
+// an empty string: it is a host, which may be left out, a colon and the number
+// of a port, 0 for any free one. The name of a service in the place of the
+// number is a problem: which names there are depends on the machine, and the
+// check would say nothing about the start on another one.
+//
+// The reason does not quote the address: it may come from a variable of the
+// environment.
+func listenProblem(address string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "is not an address: expected <host>:<port> or :<port>, an IPv6 address in brackets"
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return fmt.Sprintf("the port is not a number from 0 to %d", maxPort)
+	}
+	if _, err := netip.ParseAddr(host); err != nil && host != "" && !hostName.MatchString(host) {
+		return "the host is neither an IP address nor the name of a host"
+	}
+	return ""
+}
+
 func (v *validator) sources(sources []Source, routes []Route) {
 	names := make(map[string]string)
 	for i := range sources {
 		source := &sources[i]
 		at := fmt.Sprintf("sources[%d]", i)
-		v.name(at, source.Name, namePattern, namePatternText, names)
+		v.name(at, source.Name, namePattern, NamePattern, names)
 		if source.Name == builtinSourceName {
 			v.add(at+".name", fmt.Sprintf("%q is the name of the built-in HTTP intake", builtinSourceName))
 		}
 		v.requiredOneOf(at+".type", source.Type, sourceTypes)
-		if len(source.Brokers) == 0 {
-			v.add(at+".brokers", "is required: a list of broker addresses")
-		}
-		v.noneEmpty(at+".brokers", source.Brokers)
-		for j, address := range source.Brokers {
-			if reason := brokerProblem(address); reason != "" {
-				v.add(fmt.Sprintf("%s.brokers[%d]", at, j), reason)
-			}
-		}
+		v.brokers(at+".brokers", source.Brokers)
 		if source.Group == "" {
 			v.add(at+".group", "is empty")
 		}
-		v.noneEmpty(at+".topics", source.Topics)
+		v.atMost(at+".group", len(source.Group), maxGroupSize)
+		v.topics(at+".topics", source.Topics)
+		v.atMost(at+".dlq_topic", len(source.DLQTopic), maxTopicSize)
 		v.oneOf(at+".start", source.Start, sourceStarts)
 		v.sasl(at+".sasl", source.SASL)
 		v.subscription(at, source, routes)
+	}
+}
+
+// brokers checks the addresses of the brokers of a source or an output.
+func (v *validator) brokers(at string, brokers []string) {
+	if len(brokers) == 0 {
+		v.add(at, "is required: a list of broker addresses")
+	}
+	v.noneEmpty(at, brokers)
+	for i, address := range brokers {
+		if reason := brokerProblem(address); reason != "" {
+			v.add(fmt.Sprintf("%s[%d]", at, i), reason)
+		}
 	}
 }
 
@@ -259,6 +353,22 @@ func brokerProblem(address string) string {
 		return fmt.Sprintf("the port is not a number from 1 to %d", maxPort)
 	}
 	return ""
+}
+
+// topics checks a list of names of topics and of patterns for them. In a pattern
+// every character but "*" stands for itself, and "*" may stand for none.
+func (v *validator) topics(at string, topics []string) {
+	v.noneEmpty(at, topics)
+	for i, topic := range topics {
+		v.atMost(fmt.Sprintf("%s[%d]", at, i), len(topic)-strings.Count(topic, "*"), maxTopicSize)
+	}
+}
+
+// atMost checks the size of a text in bytes.
+func (v *validator) atMost(key string, size, limit int) {
+	if size > limit {
+		v.add(key, fmt.Sprintf("too long: it takes %d bytes, the limit is %d", size, limit))
+	}
 }
 
 // subscription checks that a source has something to read and does not read
@@ -305,11 +415,11 @@ func (v *validator) routes(routes []Route, sources []Source) {
 	for i := range routes {
 		route := &routes[i]
 		at := fmt.Sprintf("routes[%d]", i)
-		v.name(at, route.Name, namePattern, namePatternText, names)
+		v.name(at, route.Name, namePattern, NamePattern, names)
 		if len(route.Topics) == 0 {
 			v.add(at+".topics", "is required: a list of topics")
 		}
-		v.noneEmpty(at+".topics", route.Topics)
+		v.topics(at+".topics", route.Topics)
 		if route.Source != "" && !known[route.Source] {
 			v.add(at+".source", fmt.Sprintf("unknown source %q", route.Source))
 		}
@@ -413,7 +523,7 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 	for i := range pipelines {
 		pipeline := &pipelines[i]
 		at := fmt.Sprintf("pipelines[%d]", i)
-		v.name(at, pipeline.Name, namePattern, namePatternText, names)
+		v.name(at, pipeline.Name, namePattern, NamePattern, names)
 		v.pipelineKey(at, pipeline)
 		if err := checkSize(pipeline.Label, MaxNameSize); err != nil {
 			v.add(at+".label", err.Error())
@@ -426,10 +536,74 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 		v.features(at+".features", pipeline.Features, places)
 		v.rules(at+".rules", pipeline.Rules, places)
 
-		v.oneOf(at+".model.algo", pipeline.Model.Algo, algorithms)
+		v.model(at+".model", &pipeline.Model)
 		v.oneOf(at+".policy.mode", string(pipeline.Policy.Mode), modes)
+		if key, reason := CheckThresholds(pipeline.Policy.FlagAt, pipeline.Policy.ActAt); key != "" {
+			v.add(at+".policy."+key, reason)
+		}
 		v.oneOf(at+".emit", pipeline.Emit, emits)
 	}
+}
+
+// model checks the numbers the models of a pipeline are trained and kept by.
+// Only the ones that leave a training without a meaning are refused: a number
+// that is merely unwise is the choice of the administrator, so there are no upper
+// limits here.
+func (v *validator) model(at string, model *Model) {
+	v.oneOf(at+".algo", model.Algo, algorithms)
+	v.atLeast(at+".max_challengers", model.MaxChallengers, 0)
+	v.atLeast(at+".max_archived", model.MaxArchived, 0)
+	if key := at + ".remote.timeout"; !v.unread[key] && model.Remote.Timeout <= 0 {
+		v.add(key, "out of range: expected more than 0")
+	}
+
+	train := &model.Train
+	v.atLeast(at+".train.min_samples", train.MinSamples, 0)
+	v.atLeast(at+".train.min_positives", train.MinPositives, 0)
+	// The shares are compared so that a number that is not a number does not
+	// pass.
+	if !(train.Holdout > 0 && train.Holdout < 1) {
+		v.add(at+".train.holdout", "out of range: expected more than 0 and less than 1")
+	}
+	v.atLeast(at+".train.top_k", train.TopK, 1)
+	v.atLeast(at+".train.reservoir", train.Reservoir, 0)
+	v.atLeast(at+".train.max_labeled", train.MaxLabeled, 0)
+	v.atLeast(at+".train.calibration_points", train.CalibrationPoints, 2)
+	v.atLeast(at+".train.selfcheck_vectors", train.SelfcheckVectors, 1)
+
+	v.atLeast(at+".iforest.trees", model.IForest.Trees, 1)
+	v.atLeast(at+".iforest.sample", model.IForest.Sample, 2)
+
+	gbdt := &model.GBDT
+	v.atLeast(at+".gbdt.trees", gbdt.Trees, 1)
+	v.atLeast(at+".gbdt.depth", gbdt.Depth, 1)
+	v.above0(at+".gbdt.learning_rate", gbdt.LearningRate)
+	v.atLeast(at+".gbdt.min_leaf", gbdt.MinLeaf, 1)
+	if !(gbdt.Lambda >= 0) {
+		v.add(at+".gbdt.lambda", "out of range: expected 0 or more")
+	}
+	v.share(at+".gbdt.subsample", gbdt.Subsample)
+	v.share(at+".gbdt.colsample", gbdt.Colsample)
+	v.atLeast(at+".gbdt.bins", gbdt.Bins, 2)
+	v.above0(at+".gbdt.max_pos_weight", gbdt.MaxPosWeight)
+	v.atLeast(at+".gbdt.early_stop", gbdt.EarlyStop, 1)
+}
+
+// CheckThresholds checks that 0 < flag_at <= act_at <= 1. It returns the key
+// that breaks the rule and what is wrong with it, or two empty strings. The
+// thresholds of the file and the ones that stand in the storage over them go
+// through the same check.
+func CheckThresholds(flagAt, actAt float64) (key, reason string) {
+	// Written so that a threshold that is not a number does not pass.
+	switch {
+	case !(flagAt > 0):
+		return "flag_at", "out of range: expected more than 0"
+	case !(actAt <= 1):
+		return "act_at", "out of range: expected 1 or less"
+	case !(flagAt <= actAt):
+		return "flag_at", fmt.Sprintf("out of range: expected no more than act_at, which is %v", actAt)
+	}
+	return "", ""
 }
 
 // pipelineKey checks the key of a pipeline. With the key "entity" the type
@@ -592,7 +766,7 @@ func (v *validator) rules(at string, rules []Rule, places map[string]int) {
 	for i := range rules {
 		rule := &rules[i]
 		item := fmt.Sprintf("%s[%d]", at, i)
-		v.name(item, rule.Name, namePattern, namePatternText, names)
+		v.name(item, rule.Name, namePattern, NamePattern, names)
 		if v.doc.set[item+".when"] {
 			v.expression(item+".when", rule.When, exprx.ScopeRule, unknown)
 		} else {
@@ -614,15 +788,80 @@ func (v *validator) outputs(outputs []Output, pipelines []Pipeline) {
 	for i := range outputs {
 		output := &outputs[i]
 		at := fmt.Sprintf("outputs[%d]", i)
-		v.name(at, output.Name, namePattern, namePatternText, names)
+		v.name(at, output.Name, namePattern, NamePattern, names)
 		v.requiredOneOf(at+".type", output.Type, outputTypes)
+		v.destination(at, output)
+		for j, kind := range output.Kinds {
+			v.oneOf(fmt.Sprintf("%s.kinds[%d]", at, j), kind, messageKinds)
+		}
 		for j, pipeline := range output.Pipelines {
 			if !known[pipeline] {
 				v.add(fmt.Sprintf("%s.pipelines[%d]", at, j), fmt.Sprintf("unknown pipeline %q", pipeline))
 			}
 		}
-		v.sasl(at+".sasl", output.SASL)
+		v.delivery(at, output)
 	}
+}
+
+// destination checks the keys that belong to the type of an output. The keys
+// of another type have no effect and are not looked at.
+func (v *validator) destination(at string, output *Output) {
+	switch output.Type {
+	case OutputKafka:
+		v.brokers(at+".brokers", output.Brokers)
+		if output.Topic == "" {
+			v.add(at+".topic", "is required")
+		}
+		v.atMost(at+".topic", len(output.Topic), maxTopicSize)
+		v.sasl(at+".sasl", output.SASL)
+	case OutputWebhook:
+		if reason := URLProblem(output.URL); reason != "" {
+			v.add(at+".url", reason)
+		}
+	case OutputFile:
+		if output.Path == "" {
+			v.add(at+".path", "is required")
+		}
+	}
+}
+
+// delivery checks the numbers the relay of an output works by.
+func (v *validator) delivery(at string, output *Output) {
+	v.positive(at+".batch", output.Batch)
+	if key := at + ".timeout"; !v.unread[key] && output.Timeout <= 0 {
+		v.add(key, "out of range: expected more than 0")
+	}
+	shortest, longest := at+".retry.min", at+".retry.max"
+	switch {
+	case v.unread[shortest]:
+	case output.Retry.Min <= 0:
+		v.add(shortest, "out of range: expected more than 0, or an output that is down would be tried without a pause")
+	case !v.unread[longest] && output.Retry.Min > output.Retry.Max:
+		v.add(shortest, "out of range: expected no more than retry.max")
+	}
+	// Written so that a number that is not a number does not pass.
+	if jitter := output.Retry.Jitter; !(jitter >= 0 && jitter < 1) {
+		v.add(at+".retry.jitter", "out of range: expected 0 or more and less than 1")
+	}
+}
+
+// URLProblem returns what is wrong with the address of a webhook or of a remote
+// model, or an empty string. The reason does not quote the address: it may hold a
+// token, and the error of url.Parse cites it.
+func URLProblem(address string) string {
+	if address == "" {
+		return "is required"
+	}
+	parsed, err := url.Parse(address)
+	switch {
+	case err != nil:
+		return "is not a URL"
+	case parsed.Scheme != "http" && parsed.Scheme != "https":
+		return "the scheme is neither http nor https"
+	case parsed.Hostname() == "":
+		return "has no host"
+	}
+	return ""
 }
 
 // name checks the name of the item at a path: it is set, it follows the
@@ -675,9 +914,26 @@ func (v *validator) within(key string, value int, lowest int, highest int) {
 	}
 }
 
+func (v *validator) atLeast(key string, value int, lowest int) {
+	if value < lowest {
+		v.add(key, fmt.Sprintf("out of range: expected %d or more", lowest))
+	}
+}
+
 func (v *validator) positive(key string, value int) {
-	if value < 1 {
-		v.add(key, "out of range: expected 1 or more")
+	v.atLeast(key, value, 1)
+}
+
+func (v *validator) above0(key string, value float64) {
+	if !(value > 0) {
+		v.add(key, "out of range: expected more than 0")
+	}
+}
+
+// share checks a share of a whole that is not empty and may be all of it.
+func (v *validator) share(key string, value float64) {
+	if !(value > 0 && value <= 1) {
+		v.add(key, "out of range: expected more than 0 and no more than 1")
 	}
 }
 

@@ -173,6 +173,51 @@ func TestMap_defaults(t *testing.T) {
 	}
 }
 
+// TestMap_recordTime has records with times no message can carry: such a time is
+// no time for an event or a label that has none of its own.
+func TestMap_recordTime(t *testing.T) {
+	set := newSet(t, maxResults, `
+  - name: seen
+    topics: [events]
+    event: {type: seen, time: =body.at, entity: {type: user, id: '="u1"'}}
+  - name: known
+    topics: [labels]
+    label: {name: known, time: =body.at, entity: {type: user, id: '="u1"'}, value: 1}
+`)
+	first, last := time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 12, 31, 23, 59, 59, 999_000_000, time.UTC)
+	for _, tt := range []struct {
+		name    string
+		at      time.Time
+		body    string
+		outcome Outcome
+	}{
+		{"first moment", first, `{}`, Processed},
+		{"before the first moment", first.Add(-time.Millisecond), `{}`, Failed},
+		{"last moment", last, `{}`, Processed},
+		{"after the last moment", last.Add(time.Millisecond), `{}`, Failed},
+		// A source gives the time in the zone of the server.
+		{"first moment in the west", first.In(time.FixedZone("", -60*60)), `{}`, Processed},
+		{"last moment in the east", last.In(time.FixedZone("", 60*60)), `{}`, Processed},
+		{"smallest timestamp", time.UnixMilli(math.MinInt64), `{}`, Failed},
+		{"largest timestamp", time.UnixMilli(math.MaxInt64), `{}`, Failed},
+		{"the body has a time", time.UnixMilli(math.MaxInt64), `{"at": "2026-03-03"}`, Processed},
+	} {
+		for topic, path := range map[string]string{"events": "event.time", "labels": "label.time"} {
+			t.Run(tt.name+" of "+topic, func(t *testing.T) {
+				record := recordOf(tt.body)
+				record.Topic, record.Time = topic, tt.at
+				got := set.Map(record)
+				if got.Outcome != tt.outcome {
+					t.Fatalf("outcome %d, want %d, error %v", got.Outcome, tt.outcome, got.Err)
+				}
+				if tt.outcome == Failed && !strings.Contains(got.Err.Error(), path) {
+					t.Errorf("the error %q does not name %s", got.Err, path)
+				}
+			})
+		}
+	}
+}
+
 func TestMap_order(t *testing.T) {
 	set := newSet(t, maxResults, `
   - name: late

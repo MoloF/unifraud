@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 
 	"github.com/MoloF/unifraud/internal/event"
@@ -166,6 +167,16 @@ type Pipeline struct {
 	Emit        string
 	Sweep       Sweep
 	Suggestions Suggestions
+}
+
+// KeyType is the type of the entities the key of the pipeline names: the type of
+// the entity itself or the name of a link. A label applies to the pipeline when
+// it is about an entity of this type.
+func (p *Pipeline) KeyType() string {
+	if link, ok := strings.CutPrefix(p.Key, pipelineKeyLinks); ok {
+		return link
+	}
+	return p.EntityType
 }
 
 // Feature is an item of the features of a pipeline.

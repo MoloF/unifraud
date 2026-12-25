@@ -52,6 +52,10 @@ func (f *field) moment(vars *exprx.RecordVars, recordTime time.Time) (time.Time,
 		return time.Time{}, err
 	}
 	if !set {
+		// The producer sets it, and it may be any number of milliseconds.
+		if err := event.CheckYear(recordTime); err != nil {
+			return time.Time{}, fmt.Errorf("the time of the record: %w", err)
+		}
 		return recordTime.UTC(), nil
 	}
 	return t, nil

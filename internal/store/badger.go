@@ -26,8 +26,10 @@ const gcDiscardRatio = 0.5
 // numbers.
 const maxMemtableMB = 2047
 
-// maxBlockCacheMB keeps the size of the block cache within int64.
-const maxBlockCacheMB = 1 << 40
+// maxBlockCacheMB is a terabyte. Badger makes the counters of the cache at once
+// and by its size: far above this it takes all the memory of the machine or
+// panics.
+const maxBlockCacheMB = 1 << 20
 
 // maxInlineValue is the size from which Badger moves a value to the value
 // log. Badger does not open when it is above the limit of a transaction,

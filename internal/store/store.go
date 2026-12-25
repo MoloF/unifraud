@@ -60,6 +60,10 @@ var (
 	// ErrBatchTooBig is returned by Apply for a batch over the limit of a
 	// transaction. Nothing of the batch is written.
 	ErrBatchTooBig = errors.New("the batch is over the limit of a transaction")
+	// ErrGet marks an error of Get in the error of a function that reads a
+	// value and decodes it: the storage has failed. Without the mark it is the
+	// value that is wrong.
+	ErrGet = errors.New("the storage has failed")
 	// ErrInvalidKey is returned for an empty key and by Apply for a key
 	// longer than MaxKeyLen.
 	ErrInvalidKey = errors.New("invalid key")

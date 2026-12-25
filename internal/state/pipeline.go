@@ -90,10 +90,10 @@ func (p *Pipeline) newState() *State {
 	return &State{Features: make([]feature.State, len(p.features.States()))}
 }
 
-// load reads the state of a key from the storage; without a value the result
-// is nil.
-func (p *Pipeline) load(ctx context.Context, from store.Store, key string) (*State, int, error) {
-	value, found, err := from.Get(ctx, p.StoreKey(key))
+// load reads the state of a key from the storage, where it lies under storeKey;
+// without a value the result is nil.
+func (p *Pipeline) load(ctx context.Context, from store.Store, key string, storeKey []byte) (*State, int, error) {
+	value, found, err := from.Get(ctx, storeKey)
 	if err != nil {
 		return nil, 0, p.readError(key, err)
 	}
@@ -123,7 +123,7 @@ type View struct {
 // at the last moment of the key and not of the clock. It is false when the
 // key has no state.
 func (p *Pipeline) Read(ctx context.Context, from store.Store, key string) (View, bool, error) {
-	state, _, err := p.load(ctx, from, key)
+	state, _, err := p.load(ctx, from, key, p.StoreKey(key))
 	if err != nil || state == nil {
 		return View{}, false, err
 	}

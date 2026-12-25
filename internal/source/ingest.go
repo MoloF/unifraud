@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/MoloF/unifraud/internal/event"
@@ -56,17 +57,22 @@ func (i *Ingest) Run(ctx context.Context, out chan<- *Batch) error {
 		if err != nil {
 			return fmt.Errorf("source %s: %w", i.name, err)
 		}
-		results, err := newBatch(i.name, nil, records).deliver(ctx, out)
-		if errors.Is(err, errNotTaken) {
+		batch := NewBatch(i.name, nil, records)
+		batch.prepare(shares)
+		results, err := batch.Deliver(ctx, out)
+		if errors.Is(err, ErrNotTaken) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("source %s: %w", i.name, err)
 		}
 		i.count(records, results)
-		for _, s := range shares {
+		for n, s := range shares {
 			s.request.reply.add(results[:s.records])
 			results = results[s.records:]
+			if s.request.sync {
+				s.request.take(&batch.decided[n])
+			}
 			if !s.request.records.more() {
 				close(s.request.done)
 			}
@@ -78,6 +84,22 @@ func (i *Ingest) Run(ctx context.Context, out chan<- *Batch) error {
 type share struct {
 	request *request
 	records int
+}
+
+// prepare makes the batch ready for the decisions its requests want: shares are
+// the requests its records came with, in their order.
+func (b *Batch) prepare(shares []share) {
+	if !slices.ContainsFunc(shares, func(s share) bool { return s.request.sync }) {
+		return
+	}
+	b.owners = make([]int, 0, len(b.Records))
+	b.decided = make([]decided, len(shares))
+	for n, s := range shares {
+		b.decided[n] = decided{wanted: s.request.sync, room: s.request.room}
+		for range s.records {
+			b.owners = append(b.owners, n)
+		}
+	}
 }
 
 // collect waits for a request and gathers a batch: the batch is closed when

@@ -130,6 +130,14 @@ func TestRunValidate_rejected(t *testing.T) {
 			},
 		},
 		{
+			name: "thresholds in the wrong order and a negative number of workers",
+			text: "engine: {workers: -1}\npipelines:\n  - {name: user-orders, entity_type: user, policy: {flag_at: 0.9, act_at: 0.5}}\n",
+			lines: []string{
+				": engine.workers: out of range: expected from 0 to 1024",
+				": pipelines[0].policy.flag_at: out of range: expected no more than act_at, which is 0.5",
+			},
+		},
+		{
 			name:  "problem of the parse hides the problems of the check",
 			text:  "pipelines:\n  - {name: User_Orders, emit: sometimes}\nlistn: 1\n",
 			lines: []string{":3: unknown field listn"},

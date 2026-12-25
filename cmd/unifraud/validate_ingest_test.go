@@ -289,6 +289,11 @@ func TestRunValidate_valueThatBreaksYAML(t *testing.T) {
 		{"line break", "xx-first\nxx-second"},
 		{"line break at the end", "xx-token\n"},
 		{"line break of Windows", "xx-first\r\nxx-second"},
+		{"carriage return", "xx-first\rxx-second"},
+		{"next line", "xx-first\u0085xx-second"},
+		{"line separator", "xx-first\u2028xx-second"},
+		{"paragraph separator", "xx-first\u2029xx-second"},
+		{"section of its own after a carriage return", "xx-first\rengine:\r  workers: 7\r#"},
 		{"double quote", `xx"zz`},
 		{"single quote", "xx'zz"},
 		{"backslash", `xx\zz`},
@@ -327,7 +332,7 @@ func TestRunValidate_valueThatBreaksYAML(t *testing.T) {
 				if !strings.Contains(reason, "TOKEN") {
 					t.Errorf("the reason %q does not name the variable", reason)
 				}
-				for _, piece := range []string{"xx", "zz", "ab\"", "#cd", "storage", "elsewhere"} {
+				for _, piece := range []string{"xx", "zz", "ab\"", "#cd", "storage", "elsewhere", "engine", "workers"} {
 					if strings.Contains(reason, piece) {
 						t.Errorf("the reason %q holds %q of the value", reason, piece)
 					}
@@ -382,4 +387,15 @@ func TestRunValidate_manyPatternsInOneExpression(t *testing.T) {
 	// The fifth pattern goes over the limit.
 	fifth := strings.Index(strings.Join(patterns, " || "), patterns[4]) + len("type ") + 1
 	checkRejected(t, text, "pipelines[0].when", "patterns too large", "10015", "10000", fmt.Sprintf("(1:%d)", fifth))
+}
+
+// Six short patterns that compile to tens of megabytes: every copy of the class
+// of an anchored pattern counts.
+func TestRunValidate_anchoredClasses(t *testing.T) {
+	patterns := make([]string, 6)
+	for i := range patterns {
+		patterns[i] = `type matches "^\\pL{990}$"`
+	}
+	text := "pipelines:\n  - name: user-orders\n    entity_type: user\n    when: '" + strings.Join(patterns, " || ") + "'\n"
+	checkRejected(t, text, "pipelines[0].when", "patterns too large", "10000", "(1:6)")
 }

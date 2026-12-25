@@ -21,7 +21,7 @@ const commitTimeout = 5 * time.Second
 // one carries the latest positions.
 type committer struct {
 	client *kgo.Client
-	log    *sparseLog
+	log    *SparseLog
 
 	mu        sync.Mutex
 	positions map[partition]int64
@@ -32,7 +32,7 @@ type committer struct {
 	done chan struct{}
 }
 
-func newCommitter(ctx context.Context, client *kgo.Client, log *sparseLog) *committer {
+func newCommitter(ctx context.Context, client *kgo.Client, log *SparseLog) *committer {
 	c := &committer{client: client, log: log, positions: make(map[partition]int64), wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go c.run(ctx)
 	return c
@@ -96,5 +96,5 @@ func (c *committer) commit(ctx context.Context) {
 
 // failed tells of a commit that did not pass. The next one mends it.
 func (c *committer) failed(err error) {
-	c.log.write(slog.LevelWarn, "offsets are not committed to kafka", 1, slog.String("error", err.Error()))
+	c.log.Write(slog.LevelWarn, "offsets are not committed to kafka", 1, slog.String("error", err.Error()))
 }

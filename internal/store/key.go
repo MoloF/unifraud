@@ -13,6 +13,42 @@ const (
 	// PrefixDLQ starts the keys of the records whose mapping failed:
 	// q/<t>/<source>/<topic>/<partition>/<offset>.
 	PrefixDLQ = "q"
+	// PrefixDecision starts the keys of decisions: d/<pipeline>/<id>.
+	PrefixDecision = "d"
+	// PrefixDecisionIndex starts the keys that find the decisions of an
+	// entity: de/<pipeline>/<key>/<id>. The values are empty.
+	PrefixDecisionIndex = "de"
+	// PrefixHours starts the keys of the counters of a pipeline for an hour:
+	// n/<pipeline>/<yyyymmddhh>.
+	PrefixHours = "n"
+	// PrefixOverlay starts the keys of the overlays of rules that hold now:
+	// r/<pipeline>.
+	PrefixOverlay = "r"
+	// PrefixOverlayHistory starts the keys of every version of an overlay:
+	// rh/<pipeline>/<version>.
+	PrefixOverlayHistory = "rh"
+	// PrefixPolicy starts the keys of the overrides of policies:
+	// p/<pipeline>.
+	PrefixPolicy = "p"
+	// PrefixOutbox starts the keys of the messages that wait for an output:
+	// x/<output>/<number>.
+	PrefixOutbox = "x"
+	// PrefixSamples starts the keys of the samples of a pipeline: the rows of
+	// its reservoir, v/<pipeline>/r/<slot>, and the snapshots of the entities
+	// with a label, v/<pipeline>/l/<label>/<value>/<time>/<key>.
+	PrefixSamples = "v"
+	// PrefixSampleCounts starts the keys of the counters of the samples:
+	// vn/<pipeline>.
+	PrefixSampleCounts = "vn"
+	// PrefixBundle starts the keys of the bundles of models:
+	// mb/<pipeline>/<version>.
+	PrefixBundle = "mb"
+	// PrefixRegistry starts the keys of the registries of models:
+	// mr/<pipeline>.
+	PrefixRegistry = "mr"
+	// PrefixLabel starts the keys of the labels in force:
+	// lc/<label>/<type of the entity>/<id>.
+	PrefixLabel = "lc"
 )
 
 // partEscaper keeps "/" of the data apart from "/" of a key. "%" is escaped

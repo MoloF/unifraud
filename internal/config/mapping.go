@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/exprx"
@@ -24,6 +25,8 @@ const (
 )
 
 var errRequired = errors.New("is required")
+
+var errNotText = errors.New("the bytes are not UTF-8; an expression such as hash(...) makes a text of them")
 
 // The three readers below say which values a field of a mapping takes. The
 // check of a config reads the literals with them, and a route reads the
@@ -86,6 +89,11 @@ func (f TextField) Read(value any) (string, error) {
 		return "", errRequired
 	}
 	if rule.limit > 0 {
+		// A text in a key of the storage goes into JSON too, and there other bytes turn
+		// into one and the same character: the engine would look for another entity.
+		if !utf8.ValidString(text) {
+			return "", errNotText
+		}
 		if err := checkSize(text, rule.limit); err != nil {
 			return "", err
 		}

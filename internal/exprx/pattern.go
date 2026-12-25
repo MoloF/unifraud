@@ -110,20 +110,43 @@ func (c *patternCheck) add(pattern string) string {
 
 // patternSize is what a pattern takes when it is compiled: the instructions
 // of its program, the repeats expanded, and the ranges of characters of its
-// classes. A class inside a repeat counts its ranges once, as the copies of
-// the class share them in the program.
+// classes.
 //
-// That is not the whole price of a pattern that starts with ^. When it has
-// fewer than 1000 instructions and never has to choose between two ways,
-// regexp builds a second program for it, where every copy of the class has
-// ranges of its own: ^\pL{990}$ takes eight megabytes.
+// A class inside a repeat counts its ranges once, as the copies of the class
+// share them in the program. An anchored pattern counts them for every copy:
+// when it has fewer than 1000 instructions and never has to choose between two
+// ways, regexp builds a second program for it, where every copy of the class
+// has ranges of its own. So ^\pL{990}$ takes eight megabytes, and \pL{990} does
+// not.
 func patternSize(pattern *syntax.Regexp) int64 {
-	return programSize(pattern) + classRanges(pattern)
+	return programSize(pattern) + classRanges(pattern, anchored(pattern))
+}
+
+// anchored reports whether every way through a pattern starts with ^ or \A.
+// With the flag m the sign ^ stands for the start of any line, and is no
+// anchor.
+func anchored(pattern *syntax.Regexp) bool {
+	switch pattern.Op {
+	case syntax.OpBeginText:
+		return true
+	case syntax.OpCapture, syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat, syntax.OpConcat:
+		return anchored(pattern.Sub[0])
+	case syntax.OpAlternate:
+		for _, part := range pattern.Sub {
+			if !anchored(part) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // classRanges is the number of ranges of characters in the classes of a
-// pattern: [a-z0-9] has two.
-func classRanges(pattern *syntax.Regexp) int64 {
+// pattern: [a-z0-9] has two. With everyCopy the ranges inside a repeat are
+// counted for every copy the repeat makes. The numbers stay small: see
+// programSize.
+func classRanges(pattern *syntax.Regexp, everyCopy bool) int64 {
 	if pattern.Op == syntax.OpCharClass {
 		// The parsed class holds the first and the last character of every
 		// range.
@@ -131,7 +154,15 @@ func classRanges(pattern *syntax.Regexp) int64 {
 	}
 	var ranges int64
 	for _, part := range pattern.Sub {
-		ranges += classRanges(part)
+		ranges += classRanges(part, everyCopy)
+	}
+	if pattern.Op == syntax.OpRepeat && everyCopy {
+		copies := pattern.Max
+		if copies < 0 {
+			// x{3,} is xxx+ and x{0,} is x*
+			copies = max(pattern.Min, 1)
+		}
+		ranges *= int64(copies)
 	}
 	return ranges
 }

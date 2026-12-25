@@ -149,7 +149,7 @@ func (s *session) choose(p partition, saved map[partition]int64, bounds map[part
 		place.next = log.end
 	}
 	if place.reset {
-		s.source.log.write(slog.LevelWarn, "the log does not have the saved position, it is read from the beginning", 1,
+		s.source.log.Write(slog.LevelWarn, "the log does not have the saved position, it is read from the beginning", 1,
 			slog.String("topic", p.topic), slog.Int("partition", int(p.number)),
 			slog.Int64("saved", position), slog.Int64("start", log.start), slog.Int64("end", log.end),
 			slog.Bool("topic_recreated", recreated))
@@ -193,7 +193,7 @@ func ask[T any](ctx context.Context, s *session, question func(context.Context, 
 	defer cancel()
 	answer, err := question(ctx, topics...)
 	if err != nil {
-		s.source.log.write(slog.LevelWarn, "the bounds of the logs are not known", 1, slog.String("error", err.Error()))
+		s.source.log.Write(slog.LevelWarn, "the bounds of the logs are not known", 1, slog.String("error", err.Error()))
 	}
 	return answer
 }

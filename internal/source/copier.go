@@ -76,7 +76,7 @@ func (c *copier) open() error {
 }
 
 // send puts copies of the failed records on their way and returns at once.
-func (c *copier) send(records []event.Record, results []route.Result) {
+func (c *copier) send(records []event.Record, results []Result) {
 	for i := range results {
 		if results[i].Outcome != route.Failed {
 			continue
@@ -113,7 +113,7 @@ func (c *copier) sent(copied *kgo.Record, err error) {
 		return
 	}
 	c.source.copyErrors.Add(1)
-	c.source.log.write(slog.LevelWarn, "copies of DLQ records are not sent", 1,
+	c.source.log.Write(slog.LevelWarn, "copies of DLQ records are not sent", 1,
 		slog.String("dlq_topic", c.topic), slog.String("error", err.Error()))
 }
 

@@ -612,6 +612,28 @@ func TestCache_leastRecentlyUsedLeaves(t *testing.T) {
 	}
 }
 
+// The events of a key share the bytes of its key of the storage: a record may
+// give thousands of events of one long ID, and the caller holds them all.
+func TestShardApply_sharedStoreKey(t *testing.T) {
+	pipeline := newPipeline(t, "", "")
+	shard := NewCache(pipeline, newMemory(t), 1, 10).Shard(0)
+	var keys [][]byte
+	for i := range 2 {
+		ev := order(i, 0, nil)
+		applied, err := shard.Apply(context.Background(), "u1", &ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, applied.StoreKey)
+	}
+	if want := string(pipeline.StoreKey("u1")); string(keys[0]) != want || string(keys[1]) != want {
+		t.Errorf("the keys are %s and %s, want %s", keys[0], keys[1], want)
+	}
+	if &keys[0][0] != &keys[1][0] {
+		t.Error("two events of a key have two copies of its key of the storage")
+	}
+}
+
 // A new config in the middle of a batch: what is not committed yet is read
 // back under the new definitions.
 func TestSetPipeline_uncommittedValues(t *testing.T) {
