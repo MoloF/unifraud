@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/MoloF/unifraud/internal/event"
+	"github.com/MoloF/unifraud/internal/model"
 	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/route"
 	"github.com/MoloF/unifraud/internal/source"
@@ -94,6 +95,9 @@ type merge struct {
 	queued   *output.Writes
 	hours    *hours
 	messages *messages
+	// decision is a buffer: a decision costs no allocation on its way to the
+	// models.
+	decision model.Decided
 	// applied tells that a chunk of the batch is in the storage already.
 	applied bool
 }
@@ -147,6 +151,15 @@ func (m *merge) addJob(ctx context.Context, record int, j *job) error {
 	if err := m.hours.add(ctx, m.writes, pipeline, j); err != nil {
 		return err
 	}
+	if j.decided {
+		m.decision = model.Decided{
+			Time: j.event.Time, Key: j.key, EventType: j.event.Type, Vector: j.vector, Scores: j.scores,
+			FlagAt: j.pipeline.policy.flagAt, ActAt: j.pipeline.policy.actAt,
+		}
+		if err := j.pipeline.models.Add(m.writes, &m.decision); err != nil {
+			return err
+		}
+	}
 	if !j.hasMessage() {
 		return nil
 	}
@@ -177,6 +190,11 @@ func (m *merge) addJob(ctx context.Context, record int, j *job) error {
 func (m *merge) apply(ctx context.Context) error {
 	if err := m.hours.put(m.writes); err != nil {
 		return err
+	}
+	for _, p := range m.engine.setup.pipelines {
+		if err := p.models.Put(m.writes); err != nil {
+			return err
+		}
 	}
 	if m.writes.Len() == 0 {
 		return nil

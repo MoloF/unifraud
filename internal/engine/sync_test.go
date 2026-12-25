@@ -173,6 +173,7 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
 `), storage, nil))
 	server := serve(t, r.engine)
 	// The ID of the entity takes 60 kB, and a
@@ -203,7 +204,7 @@ func TestEngine_syncOmittedCost(t *testing.T) {
 routes:
   - {name: lines, topics: [t], foreach: body.lines, event: {type: orders.line, entity: {type: user, id: =body.user}}}
 pipelines:
-  - {name: user-orders, entity_type: user}
+  - {name: user-orders, model: {train: {every: 0, reservoir: 0}}, entity_type: user}
 `), newMemory(t, store.Budget{}), nil))
 	server := serve(t, r.engine)
 	record := fmt.Sprintf(`{"user": %q, "lines": [%s1]}`+"\n", strings.Repeat("u", idSize), strings.Repeat("1,", lines-1))

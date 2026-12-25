@@ -57,7 +57,7 @@ var (
 	saslMechanisms = []string{"plain", "scram-sha-256", "scram-sha-512"}
 	transforms     = []string{TransformLog1p}
 	ruleLevels     = ruleLevelNames()
-	algorithms     = []string{"auto", "iforest", "gbdt", "remote", "none"}
+	algorithms     = []string{AlgoAuto, AlgoIForest, AlgoGBDT, AlgoRemote, AlgoNone}
 	modes          = modeNames()
 	emits          = []string{"flagged", EmitAll}
 	outputTypes    = []string{OutputKafka, OutputWebhook, OutputFile, OutputStdout}
@@ -67,6 +67,18 @@ var (
 
 // EmitAll is the value of emit that sends out every decision of a pipeline.
 const EmitAll = "all"
+
+// The values of model.algo.
+const (
+	// AlgoAuto trains iforest until there are positive samples enough for gbdt.
+	AlgoAuto    = "auto"
+	AlgoIForest = "iforest"
+	AlgoGBDT    = "gbdt"
+	// AlgoRemote is a model of an external service.
+	AlgoRemote = "remote"
+	// AlgoNone turns the models of a pipeline off.
+	AlgoNone = "none"
+)
 
 // The types of an output.
 const (
@@ -524,13 +536,57 @@ func (v *validator) pipelines(pipelines []Pipeline) {
 		v.features(at+".features", pipeline.Features, places)
 		v.rules(at+".rules", pipeline.Rules, places)
 
-		v.oneOf(at+".model.algo", pipeline.Model.Algo, algorithms)
+		v.model(at+".model", &pipeline.Model)
 		v.oneOf(at+".policy.mode", string(pipeline.Policy.Mode), modes)
 		if key, reason := CheckThresholds(pipeline.Policy.FlagAt, pipeline.Policy.ActAt); key != "" {
 			v.add(at+".policy."+key, reason)
 		}
 		v.oneOf(at+".emit", pipeline.Emit, emits)
 	}
+}
+
+// model checks the numbers the models of a pipeline are trained and kept by.
+// Only the ones that leave a training without a meaning are refused: a number
+// that is merely unwise is the choice of the administrator, so there are no upper
+// limits here.
+func (v *validator) model(at string, model *Model) {
+	v.oneOf(at+".algo", model.Algo, algorithms)
+	v.atLeast(at+".max_challengers", model.MaxChallengers, 0)
+	v.atLeast(at+".max_archived", model.MaxArchived, 0)
+	if key := at + ".remote.timeout"; !v.unread[key] && model.Remote.Timeout <= 0 {
+		v.add(key, "out of range: expected more than 0")
+	}
+
+	train := &model.Train
+	v.atLeast(at+".train.min_samples", train.MinSamples, 0)
+	v.atLeast(at+".train.min_positives", train.MinPositives, 0)
+	// The shares are compared so that a number that is not a number does not
+	// pass.
+	if !(train.Holdout > 0 && train.Holdout < 1) {
+		v.add(at+".train.holdout", "out of range: expected more than 0 and less than 1")
+	}
+	v.atLeast(at+".train.top_k", train.TopK, 1)
+	v.atLeast(at+".train.reservoir", train.Reservoir, 0)
+	v.atLeast(at+".train.max_labeled", train.MaxLabeled, 0)
+	v.atLeast(at+".train.calibration_points", train.CalibrationPoints, 2)
+	v.atLeast(at+".train.selfcheck_vectors", train.SelfcheckVectors, 1)
+
+	v.atLeast(at+".iforest.trees", model.IForest.Trees, 1)
+	v.atLeast(at+".iforest.sample", model.IForest.Sample, 2)
+
+	gbdt := &model.GBDT
+	v.atLeast(at+".gbdt.trees", gbdt.Trees, 1)
+	v.atLeast(at+".gbdt.depth", gbdt.Depth, 1)
+	v.above0(at+".gbdt.learning_rate", gbdt.LearningRate)
+	v.atLeast(at+".gbdt.min_leaf", gbdt.MinLeaf, 1)
+	if !(gbdt.Lambda >= 0) {
+		v.add(at+".gbdt.lambda", "out of range: expected 0 or more")
+	}
+	v.share(at+".gbdt.subsample", gbdt.Subsample)
+	v.share(at+".gbdt.colsample", gbdt.Colsample)
+	v.atLeast(at+".gbdt.bins", gbdt.Bins, 2)
+	v.above0(at+".gbdt.max_pos_weight", gbdt.MaxPosWeight)
+	v.atLeast(at+".gbdt.early_stop", gbdt.EarlyStop, 1)
 }
 
 // CheckThresholds checks that 0 < flag_at <= act_at <= 1. It returns the key
@@ -759,7 +815,7 @@ func (v *validator) destination(at string, output *Output) {
 		v.atMost(at+".topic", len(output.Topic), maxTopicSize)
 		v.sasl(at+".sasl", output.SASL)
 	case OutputWebhook:
-		if reason := urlProblem(output.URL); reason != "" {
+		if reason := URLProblem(output.URL); reason != "" {
 			v.add(at+".url", reason)
 		}
 	case OutputFile:
@@ -789,10 +845,10 @@ func (v *validator) delivery(at string, output *Output) {
 	}
 }
 
-// urlProblem returns what is wrong with the address of a webhook, or an empty
-// string. The reason does not quote the address: it may hold a token, and the
-// error of url.Parse cites it.
-func urlProblem(address string) string {
+// URLProblem returns what is wrong with the address of a webhook or of a remote
+// model, or an empty string. The reason does not quote the address: it may hold a
+// token, and the error of url.Parse cites it.
+func URLProblem(address string) string {
 	if address == "" {
 		return "is required"
 	}
@@ -858,9 +914,26 @@ func (v *validator) within(key string, value int, lowest int, highest int) {
 	}
 }
 
+func (v *validator) atLeast(key string, value int, lowest int) {
+	if value < lowest {
+		v.add(key, fmt.Sprintf("out of range: expected %d or more", lowest))
+	}
+}
+
 func (v *validator) positive(key string, value int) {
-	if value < 1 {
-		v.add(key, "out of range: expected 1 or more")
+	v.atLeast(key, value, 1)
+}
+
+func (v *validator) above0(key string, value float64) {
+	if !(value > 0) {
+		v.add(key, "out of range: expected more than 0")
+	}
+}
+
+// share checks a share of a whole that is not empty and may be all of it.
+func (v *validator) share(key string, value float64) {
+	if !(value > 0 && value <= 1) {
+		v.add(key, "out of range: expected more than 0 and no more than 1")
 	}
 }
 

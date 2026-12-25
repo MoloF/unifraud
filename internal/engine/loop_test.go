@@ -123,6 +123,7 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
 `+rules), storage, nil)
 			records, _ := newRecordLog("main", "t", body, body, body).from(0, 3)
 			runtime.GC()
@@ -440,6 +441,7 @@ routes:
 pipelines:
   - name: by-user
     entity_type: user
+    model: {train: {every: 0}}
     on: ["orders.*"]
     features:
       - {name: amount_1h, agg: sum, value: e.amount, window: 1h}
@@ -447,7 +449,7 @@ pipelines:
     rules:
       - {name: broken, when: e.amount.deep}
     policy: {mode: active}
-  - {name: by-shop, key: links.shop, when: e.amount > 1}
+  - {name: by-shop, model: {train: {every: 0}}, key: links.shop, when: e.amount > 1}
 `), memory, nil)
 	order := func(id, more string) string {
 		return fmt.Sprintf(`{"id": %q, "at": "2026-03-14T09:26:53Z", "type": "orders.created", "of": "user", %s}`, id, more)

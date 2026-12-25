@@ -7,6 +7,7 @@ import (
 	"github.com/MoloF/unifraud/internal/config"
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/exprx"
+	"github.com/MoloF/unifraud/internal/model"
 	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/route"
 	"github.com/MoloF/unifraud/internal/rule"
@@ -23,7 +24,7 @@ type setup struct {
 }
 
 // newSetup compiles the routes and the pipelines of a config, all but what
-// also depends on the storage, see Engine.join.
+// also depends on the storage, see Engine.join and Engine.prepareModels.
 func newSetup(cfg *config.Config) (*setup, error) {
 	routes, err := route.New(cfg.Routes, cfg.Engine.MaxBatch)
 	if err != nil {
@@ -69,6 +70,9 @@ type pipeline struct {
 	policy       policy
 
 	cache *state.Cache
+	// models stay with the name of the pipeline from one config to another. A copy
+	// of the pipeline has the same ones.
+	models *model.Models
 	// decisions are the queues of the outputs that take the decisions of the
 	// pipeline.
 	decisions output.Targets
@@ -229,6 +233,7 @@ func (e *Engine) install(next *setup) {
 		p.decisions = e.outbox.Targets(next.config.Outputs, output.KindDecision, p.file.Name)
 	}
 	e.outbox.Follow(next.config.Outputs)
+	e.trainer.Follow(next.plans())
 	e.setup = next
 	e.counters.follow(next)
 	e.countStates()

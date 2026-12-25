@@ -8,11 +8,13 @@ import (
 )
 
 // TestLoop_workers runs random streams with one worker and with eight, in one
-// chunk and in many: the storage ends with the same bytes.
+// chunk and in many: the storage ends with the same bytes, with the scores of the
+// models, the samples and their counters among them.
 func TestLoop_workers(t *testing.T) {
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	random := rand.New(rand.NewPCG(seed, 0))
+	models := ordersModels(t)
 	for range 3 {
 		log := newRecordLog("main", "t", randomBodies(random, 400)...)
 		var want map[string]string
@@ -25,8 +27,8 @@ func TestLoop_workers(t *testing.T) {
 			{8, 150, store.Budget{Ops: 40}},
 			{1, 7, store.Budget{Bytes: 5000}},
 		} {
-			memory := newMemory(t, tt.budget)
-			if err := feedAll(newEngine(t, loadConfig(t, ordersConfig(tt.workers, tt.size)), memory, nil), memory, log, tt.size); err != nil {
+			memory := withModels(t, newMemory(t, tt.budget), models)
+			if err := feedAll(newEngine(t, loadConfig(t, sampledConfig(tt.workers, tt.size)), memory, nil), memory, log, tt.size); err != nil {
 				t.Fatalf("%d workers: %v", tt.workers, err)
 			}
 			got := dump(t, memory)
@@ -34,11 +36,12 @@ func TestLoop_workers(t *testing.T) {
 				want = got
 				// The stream must give something of every kind the
 				// loop writes.
-				for _, prefix := range []string{store.PrefixState, store.PrefixOffset, store.PrefixDLQ, store.PrefixDecision, store.PrefixDecisionIndex, store.PrefixHours} {
+				for _, prefix := range []string{store.PrefixState, store.PrefixOffset, store.PrefixDLQ, store.PrefixDecision, store.PrefixDecisionIndex, store.PrefixHours, store.PrefixSamples, store.PrefixSampleCounts, store.PrefixRegistry} {
 					if len(scan(t, memory, store.KeyPrefix(prefix))) == 0 {
 						t.Fatalf("the stream gives nothing under %s/", prefix)
 					}
 				}
+				checkModelsAtWork(t, got)
 				continue
 			}
 			checkDump(t, got, want)

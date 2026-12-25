@@ -33,6 +33,7 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
     features:
       - {name: orders_1h, agg: count, window: 1h}
 ` + rules + `    policy: ` + policy + "\n"
@@ -246,6 +247,7 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
     rules:
       - {name: always, when: "true"}
 `), memory, nil)

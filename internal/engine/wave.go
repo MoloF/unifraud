@@ -10,6 +10,7 @@ import (
 	"github.com/MoloF/unifraud/internal/config"
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/feature"
+	"github.com/MoloF/unifraud/internal/model"
 	"github.com/MoloF/unifraud/internal/route"
 	"github.com/MoloF/unifraud/internal/rule"
 	"github.com/MoloF/unifraud/internal/source"
@@ -56,12 +57,37 @@ type job struct {
 	// decided is false for an event outside of score_on.
 	decided bool
 	verdict verdict
-	// vector and fired are what the message of the decision is made of; they
-	// are there when hasMessage. The message itself waits for the merge: it
+	// vector is there for every decision: whether the reservoir takes it depends on
+	// the decisions before it, and only the merge knows them all. set is what the
+	// pipeline scores by, and scores are what its members gave, in their order.
+	vector []float64
+	set    *model.Set
+	scores []model.Scored
+	// fired is there when hasMessage. The message itself waits for the merge: it
 	// repeats the ID of the entity, which may be long, and a wave may hold
 	// tens of thousands of decisions.
-	vector []float64
-	fired  []*rule.Rule
+	fired []*rule.Rule
+}
+
+// champion returns the place of the champion among the scores, or -1 when there is no
+// champion or it has given no score.
+func (j *job) champion() int {
+	for i := range j.scores {
+		if j.set.Members[i].Role == model.RoleChampion && j.scores[i].Failure == "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// typical returns the usual ranges of the features by the champion, or nil when it has
+// given no score or does not know them.
+func (j *job) typical() []model.Range {
+	champion := j.champion()
+	if champion < 0 {
+		return nil
+	}
+	return j.set.Members[champion].Typical()
 }
 
 // hasMessage tells whether the decision goes further than the counters: to the
@@ -199,6 +225,7 @@ func (j *job) run(ctx context.Context, buffers *scratch) error {
 	if !j.pipeline.scores(j.event.Type) {
 		return nil
 	}
+	buffers.score(ctx, j, applied.Vector)
 	buffers.decide(j, applied.Vector)
 	return nil
 }
