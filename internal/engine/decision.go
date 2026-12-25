@@ -8,13 +8,14 @@ import (
 
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/exprx"
+	"github.com/MoloF/unifraud/internal/model"
 	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/rule"
 	"github.com/MoloF/unifraud/internal/store"
 )
 
-// verdict is what follows from the rules that fired on an event and from the
-// policy.
+// verdict is what follows from the score of the champion, from the rules that fired on
+// an event and from the policy.
 type verdict struct {
 	score    float64
 	level    event.Level
@@ -22,10 +23,10 @@ type verdict struct {
 	action   string
 }
 
-// decide brings the rules that fired, in the order of execution, to one score,
-// a level and an action.
-func decide(p *policy, fired []*rule.Rule) verdict {
-	var v verdict
+// decide brings the score of the champion, 0 when it has given none, and the rules that
+// fired, in the order of execution, to one score, a level and an action.
+func decide(p *policy, champion float64, fired []*rule.Rule) verdict {
+	v := verdict{score: champion}
 	for _, r := range fired {
 		v.score = max(v.score, scoreOf(p, r))
 	}
@@ -68,25 +69,65 @@ type scratch struct {
 	features map[string]float64
 	fired    []*rule.Rule
 	failed   []*rule.Rule
+	// vectors and scores stay with the decisions until the merge.
+	vectors slab[float64]
+	scores  slab[model.Scored]
+}
+
+// maxSlab is how many values a slab holds at most, unless more are asked for at once.
+const maxSlab = 4096
+
+// slab hands out short lists that lie in one block, so that a list costs no allocation
+// of its own. The first block is small: a batch may be of one record.
+type slab[T any] struct {
+	free []T
+	// size is the length of the last block.
+	size int
+}
+
+func (s *slab[T]) take(length int) []T {
+	if length > len(s.free) {
+		s.size = max(length, min(2*s.size, maxSlab))
+		s.free = make([]T, s.size)
+	}
+	taken := s.free[:length:length]
+	s.free = s.free[length:]
+	return taken
+}
+
+// score asks the champion and the challengers about the vector of a job. The loop alone
+// changes what a pipeline scores by, and never while the workers run: a batch has one set.
+func (s *scratch) score(ctx context.Context, j *job, vector []float64) {
+	j.set = j.pipeline.models.Set()
+	j.scores = s.scores.take(len(j.set.Members))
+	for i := range j.scores {
+		j.scores[i] = j.set.Members[i].Score(ctx, vector)
+	}
 }
 
 // decide runs the rules of the pipeline on an event that is applied and gives
-// the job its decision. vector is valid only during the call.
+// the job its decision, together with the scores it has. vector is valid only during
+// the call.
 func (s *scratch) decide(j *job, vector []float64) {
 	p := j.pipeline
+	score := 0.0
+	if champion := j.champion(); champion >= 0 {
+		score = j.scores[champion].Calibrated
+	}
 	s.fired, s.failed = s.fired[:0], s.failed[:0]
 	if p.rules.Len() > 0 {
 		p.nameFeatures(s.features, vector)
-		// No model gives a score yet, so the score in a rule is 0.
-		vars := exprx.RuleVars{EventVars: exprx.VarsOfEvent(*j.event), F: s.features}
+		vars := exprx.RuleVars{EventVars: exprx.VarsOfEvent(*j.event), F: s.features, Score: score}
 		s.fired, s.failed = p.rules.Fire(&vars, s.fired, s.failed)
 	}
 	for _, r := range s.failed {
 		j.failedRules = append(j.failedRules, r.Name)
 	}
-	j.decided, j.verdict = true, decide(&p.policy, s.fired)
+	j.decided, j.verdict = true, decide(&p.policy, score, s.fired)
+	j.vector = s.vectors.take(len(vector))
+	copy(j.vector, vector)
 	if j.hasMessage() {
-		j.vector, j.fired = slices.Clone(vector), slices.Clone(s.fired)
+		j.fired = slices.Clone(s.fired)
 	}
 }
 
@@ -102,6 +143,7 @@ func (p *pipeline) nameFeatures(into map[string]float64, vector []float64) {
 // messages makes the messages of the decisions of a batch, one at a time.
 type messages struct {
 	features map[string]float64
+	unusual  []unusual
 	line     []byte
 }
 
@@ -132,16 +174,14 @@ func (m *messages) encode(j *job) (id string, message []byte, err error) {
 		Route:        j.event.Route,
 	}
 	d.ID = output.DecisionID(&d)
-	// A rule that fired gives at least the raw level flag, so a decision
-	// without one has no rules and no reasons.
+	for i := range j.scores {
+		d.Models = append(d.Models, modelOf(&j.set.Members[i], &j.scores[i]))
+	}
 	for _, r := range j.fired {
 		d.Rules = append(d.Rules, r.Name)
-		text := r.Reason
-		if text == "" {
-			text = r.Name
-		}
-		// Every rule is as strong as another, and the weights give 1.
-		d.Reasons = append(d.Reasons, output.Reason{Kind: output.ReasonRule, Name: r.Name, Text: text, Weight: 1 / float64(len(j.fired))})
+	}
+	if j.verdict.rawLevel != event.LevelNone {
+		d.Reasons = m.reasonsOf(j)
 	}
 	line, err := d.Append(m.line[:0])
 	if err != nil {
@@ -150,6 +190,14 @@ func (m *messages) encode(j *job) (id string, message []byte, err error) {
 	m.line = line
 	// The buffer has room to spare, and a message is held for long.
 	return d.ID, bytes.Clone(line), nil
+}
+
+func modelOf(member *model.Member, scored *model.Scored) output.Model {
+	said := output.Model{Version: member.Version, Algo: member.Algo, Role: member.Role, Error: scored.Failure}
+	if scored.Failure == "" {
+		said.Score, said.RawScore = &scored.Calibrated, &scored.Raw
+	}
+	return said
 }
 
 func decisionKey(pipeline, id string) []byte {

@@ -497,7 +497,7 @@ routes:
 pipelines:
 `
 		for _, name := range []string{"a", "b"} {
-			text += fmt.Sprintf("  - {name: %s, entity_type: user, emit: %s, rules: [{name: big, when: e.amount > 5}], policy: {mode: %s}}\n", name, emit, mode)
+			text += fmt.Sprintf("  - {name: %s, model: {train: {every: 0}}, entity_type: user, emit: %s, rules: [{name: big, when: e.amount > 5}], policy: {mode: %s}}\n", name, emit, mode)
 		}
 		if len(outputs) == 0 {
 			return text

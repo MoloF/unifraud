@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MoloF/unifraud/internal/config"
+	"github.com/MoloF/unifraud/internal/model"
 	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/source"
 	"github.com/MoloF/unifraud/internal/store"
@@ -36,9 +37,9 @@ type Options struct {
 	NewSource func(source *config.Source, topics []string, options source.Options) (source.Source, error)
 }
 
-// Engine is the processing loop with its sources and the relays of its outputs.
-// What the loop works by, its rules, thresholds, sources and outputs, changes only
-// in the loop, between two units of work.
+// Engine is the processing loop with its sources, the relays of its outputs and the
+// training of its models. What the loop works by, its rules, thresholds, models, sources
+// and outputs, changes only in the loop, between two units of work.
 type Engine struct {
 	store     store.Store
 	log       *slog.Logger
@@ -65,13 +66,16 @@ type Engine struct {
 	watchdog *watchdog
 	counters *counters
 	outbox   *output.Outbox
+	trainer  *model.Trainer
 
-	// reloading holds a token while a config is being reloaded. feeds, what
-	// the sources in force read, and outputs, the outputs in force, belong to the
-	// one who has the token.
+	// reloading holds a token while a config is being reloaded or the models of a
+	// pipeline are being changed. feeds, what the sources in force read, outputs,
+	// the outputs in force, and models, the models of the pipelines in force,
+	// belong to the one who has the token.
 	reloading chan struct{}
 	feeds     map[string]feed
 	outputs   []config.Output
+	models    map[string]*model.Models
 
 	// setup, slots and relays belong to the loop. slots are the sources at work,
 	// relays the relays.
@@ -84,9 +88,10 @@ type Engine struct {
 }
 
 // New prepares an engine: it compiles the config, reads the overlays of rules
-// and the overrides of policies and puts them together with the file. An error
-// means the engine must not start: rules or thresholds of the administrator do
-// not fit the file, an output is not to be prepared, or the storage has failed.
+// and the overrides of policies, puts them together with the file and loads the
+// models. An error means the engine must not start: rules or thresholds of the
+// administrator do not fit the file, an output is not to be prepared, or the storage
+// has failed. A model that does not load is no error: the pipeline decides by its rules.
 func New(ctx context.Context, options Options) (*Engine, error) {
 	e := &Engine{
 		store:     options.Store,
@@ -113,12 +118,16 @@ func New(ctx context.Context, options Options) (*Engine, error) {
 	}
 	e.watchdog = newWatchdog(options.Config.Engine.Watchdog, options.Log, options.Now, e.counters)
 	e.ingest = source.NewIngest(options.Config.Engine.Linger, e.sourceOptions())
+	e.trainer = model.NewTrainer(model.TrainerOptions{Options: e.modelOptions(), Begin: e.beginPass, Finish: e.finishPass})
 
 	next, err := newSetup(options.Config)
 	if err != nil {
 		return nil, err
 	}
 	if err := e.join(ctx, next); err != nil {
+		return nil, err
+	}
+	if e.models, _, err = e.prepareModels(ctx, next); err != nil {
 		return nil, err
 	}
 	stdout := options.Stdout
@@ -161,9 +170,10 @@ func (e *Engine) Counts() Counts {
 	return counts
 }
 
-// Run reads the sources, delivers to the outputs and works until ctx is done;
-// then it finishes the unit it is in, takes no more of them, waits for the sources
-// and the relays to end and returns nil. Nothing touches the storage after it. An
+// Run reads the sources, delivers to the outputs, trains the models and works until
+// ctx is done; then it finishes the unit it is in, takes no more of them, waits for the
+// sources, the relays and the training to end and returns nil. A pass of training is
+// given up, and nothing is left of it. Nothing touches the storage after Run. An
 // error means the process must end: a batch or a task was not written, a source
 // cannot go on, or a relay has met an error of the storage. After a new start the
 // sources read on from the saved positions, and the outputs get what is left. Run
@@ -185,7 +195,15 @@ func (e *Engine) Run(ctx context.Context) error {
 	var watch sync.WaitGroup
 	watch.Go(func() { e.watchdog.run(watching) })
 
+	learning, stopLearning := context.WithCancel(ctx)
+	defer stopLearning()
+	var training sync.WaitGroup
+	training.Go(func() { e.trainer.Run(learning) })
+
 	err := e.loop(ctx, reading)
+	// The trainer comes first: a pass that waits for the loop must see its own end, or
+	// it reports the stop as a failure of the training.
+	stopLearning()
 	close(e.stopped)
 	stopWatching()
 	watch.Wait()
@@ -197,6 +215,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	<-ingest.done
 	for _, last := range e.relays {
 		<-last.done
+	}
+	training.Wait()
+	// A change that is prepared outside of the loop reads the storage. The token is
+	// never given back, so no other one begins.
+	e.reloading <- struct{}{}
+	for _, models := range e.models {
+		models.Close()
 	}
 	// A source may have failed while the loop was in its last unit. No source is
 	// left to send another failure.

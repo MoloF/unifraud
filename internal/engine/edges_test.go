@@ -182,6 +182,7 @@ routes:
 pipelines:
   - name: `+pipeline+`
     key: links.`+link+`
+    model: {train: {every: 0}}
     features: &features
       - {name: amount_1h, agg: sum, value: e.amount, window: 1h}
       - {name: infinite, expr: f.amount_1h / 0}
@@ -193,7 +194,7 @@ pipelines:
       - {name: deep, when: e.rest.none.none == 1}
       - {name: rest, when: e.amount % 0 == 1}
     policy: {mode: active}
-  - {name: users, entity_type: user, features: *features, rules: *rules, policy: {mode: active}}
+  - {name: users, model: {train: {every: 0}}, entity_type: user, features: *features, rules: *rules, policy: {mode: active}}
 `)
 	// A part of a key takes three bytes for "/" and "%".
 	longest := strings.Repeat("/", 100) + strings.Repeat("%", 100) + strings.Repeat("a", 64_000-600)
@@ -344,7 +345,7 @@ func TestEngine_reloadKeepsVersion(t *testing.T) {
 	}
 	overlay("first", 1)
 	overlay("second", 2)
-	if err := r.engine.Reload(context.Background(), loadConfig(t, text+"  - {name: others, entity_type: user}\n")); err != nil {
+	if err := r.engine.Reload(context.Background(), loadConfig(t, text+"  - {name: others, model: {train: {every: 0}}, entity_type: user}\n")); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
 	if d := r.decideNext(memory, log, orderBody(1, "1")); d["rules_version"] != 2. || fmt.Sprint(d["rules"]) != "[always second]" {
@@ -677,7 +678,7 @@ func TestEngine_syncMemory(t *testing.T) {
 routes:
   - {name: lines, topics: [t], foreach: body.lines, event: {type: orders.line, entity: {type: user, id: =body.user}}}
 pipelines:
-  - {name: user-orders, entity_type: user}
+  - {name: user-orders, model: {train: {every: 0}}, entity_type: user}
 `), storage, nil))
 		runtime.GC()
 		runtime.ReadMemStats(&before)
@@ -711,10 +712,12 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
     features: [{name: lines_1h, agg: count, window: 1h}]
     rules: [{name: every, when: e.amount >= 0, reason: "a < b && c > d"}]
   - name: shop-orders
     key: links.shop
+    model: {train: {every: 0}}
     features: [{name: amount_1h, agg: sum, value: e.amount, window: 1h}]
     rules: [{name: odd, when: e.amount % 2 == 1}, {name: third, when: e.amount % 3 == 0, level: act}]
     policy: {mode: active}

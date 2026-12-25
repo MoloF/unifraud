@@ -46,7 +46,7 @@ func (e *Engine) do(ctx context.Context, run func(ctx, reading context.Context) 
 	case e.tasks <- t:
 		return <-t.answer
 	case <-ctx.Done():
-		return ctx.Err()
+		return context.Cause(ctx)
 	case <-e.stopped:
 		return errStopped
 	}
@@ -119,7 +119,11 @@ func (e *Engine) pipelineOf(name string) (*pipeline, error) {
 	if p := e.setup.pipeline(name); p != nil {
 		return p, nil
 	}
-	return nil, fmt.Errorf("the config has no pipeline %q", name)
+	return nil, noPipeline(name)
+}
+
+func noPipeline(name string) error {
+	return fmt.Errorf("the config has no pipeline %q", name)
 }
 
 // Reload puts a new config in the place of the one in force, whole and from
@@ -131,15 +135,15 @@ func (e *Engine) pipelineOf(name string) (*pipeline, error) {
 // from its position. The HTTP intake stays. The same is with an output: another
 // relay goes on with its queue. A change of its filters alone acts on the new
 // messages, and the relay stays.
+//
+// The models of a pipeline stay with its name. With other features they are not asked,
+// and when the features come back they are asked again.
 func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
-	select {
-	case e.reloading <- struct{}{}:
-		defer func() { <-e.reloading }()
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-e.stopped:
-		return errStopped
+	ctx, release, err := e.hold(ctx)
+	if err != nil {
+		return err
 	}
+	defer release()
 	if keys := changedKeys(e.fixed, cfg); len(keys) > 0 {
 		return fmt.Errorf("%s: changed, and this takes a restart of the process", strings.Join(keys, ", "))
 	}
@@ -156,6 +160,10 @@ func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	models, prepared, err := e.prepareModels(ctx, next)
+	if err != nil {
+		return e.refuse(ctx, err)
+	}
 	err = e.do(ctx, func(ctx, reading context.Context) (refused, fatal error) {
 		err := e.join(ctx, next)
 		if errors.Is(err, store.ErrGet) {
@@ -164,6 +172,7 @@ func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
 		if err != nil {
 			return err, nil
 		}
+		e.switchModels(prepared)
 		e.install(next)
 		e.switchSources(reading, feeds, sources)
 		e.switchRelays(reading, cfg.Outputs, relays)
@@ -172,7 +181,7 @@ func (e *Engine) Reload(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	e.feeds, e.outputs = feeds, cfg.Outputs
+	e.feeds, e.outputs, e.models = feeds, cfg.Outputs, models
 	return nil
 }
 

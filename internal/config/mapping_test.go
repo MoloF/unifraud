@@ -115,6 +115,29 @@ func TestTextField_Read_limit(t *testing.T) {
 	}
 }
 
+// A key of a record and a header may be any bytes, and an expression can cut a character
+// in two. What goes into a key of the storage must be text: the messages and the samples
+// have it in JSON, which would have other bytes there.
+func TestTextField_Read_notText(t *testing.T) {
+	for _, value := range []string{"\xff", "user-\xc3", "\xa1\x02\x00\x10"} {
+		for name, field := range map[string]TextField{
+			"type of an entity": FieldEntityType, "id of an entity": FieldEntityID, "link": FieldLink, "name of a label": FieldLabelName,
+		} {
+			if got, err := field.Read(value); err == nil || !strings.Contains(err.Error(), "not UTF-8") || strings.Contains(err.Error(), value) {
+				t.Errorf("%s: Read(%q) = %q, error %v; want an error without the value", name, value, got, err)
+			}
+		}
+		for name, field := range map[string]TextField{"id of an event": FieldEventID, "type of an event": FieldEventType, "reason": FieldReason} {
+			if got, err := field.Read(value); err != nil || got != value {
+				t.Errorf("%s: Read(%q) = %q, error %v; it goes into no key", name, value, got, err)
+			}
+		}
+	}
+	if got, err := FieldEntityID.Read("\uFFFD é"); err != nil || got != "\uFFFD é" {
+		t.Errorf("a character that stands for wrong bytes is a character: %q, error %v", got, err)
+	}
+}
+
 // Badger takes the longest key of a state the limits allow: the name of a
 // pipeline of 63 characters, a key by a link with the longest name and the
 // longest value.

@@ -10,6 +10,12 @@
 // A decision goes into the queues of the outputs in the same transaction. The
 // relays, one for an output, take it from there; the loop waits for none of them.
 //
+// The workers ask the champion and the challengers of a pipeline about every vector.
+// The loop gives the vectors to the reservoir and counts the scores. One more goroutine
+// trains the models beside the loop. A new version and a change of a role come into
+// force by a control task, after the storage has them.
+//
 // Spec: MEC-BATCH-LOOP, MEC-PIPELINE, MEC-POLICY, MEC-DECISION, MEC-OUTBOX,
-// ADR-100003, ADR-100004, ADR-100005.
+// MEC-SCORER, MEC-REGISTRY, MEC-SAMPLES, MEC-TRAINING, ADR-100003, ADR-100004,
+// ADR-100005, ADR-100007.
 package engine

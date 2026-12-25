@@ -270,7 +270,7 @@ func TestEngine_taskFailsAnywhere(t *testing.T) {
 	checkGoroutines(t)
 	broken := errors.New("disk is full")
 	first := loadConfig(t, sourcesConfig())
-	second := loadConfig(t, sourcesConfig()+"  - {name: others, entity_type: user}\n")
+	second := loadConfig(t, sourcesConfig()+"  - {name: others, model: {train: {every: 0}}, entity_type: user}\n")
 	tasks := []struct {
 		name string
 		run  func(e *Engine) error

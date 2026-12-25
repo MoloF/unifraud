@@ -64,7 +64,7 @@ func receive[T any](t testing.TB, what string, from <-chan T) T {
 }
 
 // checkGoroutines fails the test when a goroutine of an engine, a source, an
-// output or a client of Kafka is alive after everything the test started is
+// output, a model or a client of Kafka is alive after everything the test started is
 // closed. It is called first, so its check runs last.
 func checkGoroutines(t testing.TB) {
 	t.Helper()
@@ -87,14 +87,14 @@ func checkGoroutines(t testing.TB) {
 	})
 }
 
-// goroutines returns the stacks of the goroutines of engines, sources, outputs
-// and clients of Kafka.
+// goroutines returns the stacks of the goroutines of engines, sources, outputs,
+// models and clients of Kafka.
 func goroutines() []string {
 	stacks := make([]byte, 4<<20)
 	stacks = stacks[:runtime.Stack(stacks, true)]
 	var found []string
 	for _, stack := range strings.Split(string(stacks), "\n\n") {
-		for _, owner := range []string{"internal/engine.(*", "internal/engine.newSlot", "internal/source.(*", "internal/output.(*", "/kgo.(*"} {
+		for _, owner := range []string{"internal/engine.(*", "internal/engine.newSlot", "internal/source.(*", "internal/output.(*", "internal/model.(*", "/kgo.(*"} {
 			if strings.Contains(stack, owner) {
 				found = append(found, stack)
 				break
@@ -558,6 +558,7 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
     score_on: [orders.created, orders.line]
     history: 5
     dedup: 16
@@ -571,6 +572,7 @@ pipelines:
     policy: {mode: active}
   - name: shop-orders
     key: links.shop
+    model: {train: {every: 0}}
     on: ["orders.*"]
     when: e.amount > 5
     features:

@@ -59,7 +59,7 @@ func checkGoroutines(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			left := goroutinesIn("internal/engine.", "internal/source.", "internal/output.", "internal/store.", "main.(*server)", "/pkg/kgo.", "badger/v4.")
+			left := goroutinesIn("internal/engine.", "internal/source.", "internal/output.", "internal/store.", "internal/model.", "main.(*server)", "/pkg/kgo.", "badger/v4.")
 			if len(left) == 0 {
 				return
 			}
@@ -335,6 +335,7 @@ func orders(head string) string {
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
     features: [{name: orders_1h, agg: count, window: 1h}]
     rules:
       - {name: big, when: e.amount >= 100}
@@ -495,7 +496,7 @@ func TestRun_reloadReadError(t *testing.T) {
 	waitFor(t, "request in the intake", func() bool { return len(goroutinesIn("source.(*Ingest).ServeHTTP")) == 1 })
 	fails.Store(true)
 	// The rules of the administrator for a new pipeline are read.
-	if err := os.WriteFile(path, []byte(text+"  - {name: others, entity_type: user}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text+"  - {name: others, model: {train: {every: 0}}, entity_type: user}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p.reloads <- syscall.SIGHUP

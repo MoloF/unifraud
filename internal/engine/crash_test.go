@@ -15,35 +15,46 @@ var errKilled = errors.New("killed")
 // TestLoop_crash kills the loop at every write of a stream, in front of the
 // write, between the chunks of a batch and behind a write whose batch is not
 // acknowledged, and starts another one on the same storage. Whatever the place,
-// the storage ends with the same bytes as without a death.
+// the storage ends with the same bytes as without a death. The pipelines score by
+// two models each, and the slots of their samples are taken many times over.
 func TestLoop_crash(t *testing.T) {
 	const size = 12
 	log := newRecordLog("main", "t", randomBodies(rand.New(rand.NewPCG(1, 1)), 60)...)
-	cfg := loadConfig(t, ordersConfig(4, size))
+	models := ordersModels(t)
 	storages := []struct {
 		name string
 		open func(t *testing.T) store.Store
 	}{
-		{"memory", func(t *testing.T) store.Store { return newMemory(t, store.Budget{}) }},
-		{"disk", func(t *testing.T) store.Store { return newDisk(t) }},
+		{"memory", func(t *testing.T) store.Store { return withModels(t, newMemory(t, store.Budget{}), models) }},
+		{"disk", func(t *testing.T) store.Store { return withModels(t, newDisk(t), models) }},
 	}
 	budgets := []struct {
-		name   string
-		budget store.Budget
+		name    string
+		workers int
+		budget  store.Budget
 	}{
-		{"one chunk", store.Budget{}},
+		{"one chunk", 4, store.Budget{}},
 		// A chunk of a few records.
-		{"chunks", store.Budget{Ops: 12}},
+		{"chunks", 4, store.Budget{Ops: 12}},
+		{"chunks, 1 worker", 1, store.Budget{Ops: 12}},
+		{"chunks, 8 workers", 8, store.Budget{Ops: 12}},
 	}
+	var first map[string]string
 	for _, storage := range storages {
 		for _, limit := range budgets {
 			t.Run(storage.name+"/"+limit.name, func(t *testing.T) {
+				cfg := loadConfig(t, sampledConfig(limit.workers, size))
 				whole := newProbe(storage.open(t))
 				whole.budget = limit.budget
 				if err := feedAll(newEngine(t, cfg, whole, nil), whole, log, size); err != nil {
 					t.Fatalf("the loop without a death: %v", err)
 				}
 				want := dump(t, whole)
+				if first == nil {
+					first = want
+					checkModelsAtWork(t, want)
+				}
+				checkDump(t, want, first)
 				applies, syncs := whole.counts()
 				batches := (len(log.records) + size - 1) / size
 				if syncs != batches {

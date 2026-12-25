@@ -6,6 +6,7 @@ import (
 
 	"github.com/MoloF/unifraud/internal/event"
 	"github.com/MoloF/unifraud/internal/feature"
+	"github.com/MoloF/unifraud/internal/model"
 	"github.com/MoloF/unifraud/internal/output"
 	"github.com/MoloF/unifraud/internal/source"
 )
@@ -56,6 +57,18 @@ type PipelineCounts struct {
 	RuleErrors map[string]uint64
 	// Decisions are counted by their level.
 	Decisions map[event.Level]uint64
+	// ModelErrors and ModelTimeouts are the numbers of times the champion or a
+	// challenger was asked and gave no score. A timeout is not among the errors.
+	ModelErrors, ModelTimeouts uint64
+	// SchemaMismatches is the number of times one of them was not asked: it was made
+	// for other features.
+	SchemaMismatches uint64
+	Trainings        TrainingCounts
+}
+
+// TrainingCounts are the numbers of passes of training by how they ended.
+type TrainingCounts struct {
+	Done, Skipped, Failed uint64
 }
 
 // FeatureCounts are the counters of a feature.
@@ -165,6 +178,9 @@ func (c *counters) addJob(j *job) {
 		c.total.Pipelines[j.pipeline.file.Name] = p
 	case j.decided:
 		p.Decisions[j.verdict.level]++
+		if countFailures(&p, j.scores) {
+			c.total.Pipelines[j.pipeline.file.Name] = p
+		}
 	}
 	for _, name := range j.failedRules {
 		p.RuleErrors[name]++
@@ -180,6 +196,45 @@ func (c *counters) addJob(j *job) {
 		f.NonFinite += uint64(counts.Replaced)
 		p.Features[j.pipeline.features[place]] = f
 	}
+}
+
+// countFailures counts the models that gave no score and tells whether there were any.
+func countFailures(p *PipelineCounts, scores []model.Scored) bool {
+	failed := false
+	for i := range scores {
+		switch scores[i].Failure {
+		case "":
+			continue
+		case model.FailureSchema:
+			p.SchemaMismatches++
+		case model.FailureTimeout:
+			p.ModelTimeouts++
+		default:
+			p.ModelErrors++
+		}
+		failed = true
+	}
+	return failed
+}
+
+// addPass counts a pass of training. A pipeline that is gone from the config is not
+// counted.
+func (c *counters) addPass(pipeline, status string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.total.Pipelines[pipeline]
+	if !ok {
+		return
+	}
+	switch status {
+	case model.StatusDone:
+		p.Trainings.Done++
+	case model.StatusSkipped:
+		p.Trainings.Skipped++
+	case model.StatusFailed:
+		p.Trainings.Failed++
+	}
+	c.total.Pipelines[pipeline] = p
 }
 
 func (c *counters) setCachedStates(states int) {

@@ -21,7 +21,7 @@ import (
 // source reads the topic of its name.
 func sourcesConfig(sources ...string) string {
 	text := "routes:\n  - {name: orders, topics: [\"*\"], event: {id: =body.id, time: =body.at, type: orders.created, entity: {type: user, id: =body.user}}}\n" +
-		"pipelines:\n  - {name: user-orders, entity_type: user}\n"
+		"pipelines:\n  - {name: user-orders, model: {train: {every: 0}}, entity_type: user}\n"
 	if len(sources) == 0 {
 		return text
 	}
@@ -261,9 +261,9 @@ func TestEngine_reloadSeries(t *testing.T) {
 	for _, log := range logs {
 		waitPosition(t, memory, log)
 	}
-	// Two sources, the intake, the watchdog, Run and the wait of a source
-	// that is on its way out.
-	waitFor(t, "end of the old sources", func() bool { return len(goroutines()) <= 5 })
+	// Two sources, the intake, the watchdog, the training, Run and the wait of a
+	// source that is on its way out.
+	waitFor(t, "end of the old sources", func() bool { return len(goroutines()) <= 6 })
 	r.stop()
 	if got := len(e.slots); got != 2 {
 		t.Errorf("%d slots are kept, want 2", got)
@@ -285,6 +285,7 @@ routes:
 pipelines:
   - name: user-orders
     entity_type: user
+    model: {train: {every: 0}}
     features:
       - {name: count_v%[2]d, agg: count, window: 1h}
     rules:
@@ -494,7 +495,7 @@ func TestEngine_reloadPipelines(t *testing.T) {
 	checkGoroutines(t)
 	ctx := context.Background()
 	memory := newMemory(t, store.Budget{})
-	with := loadConfig(t, sourcesConfig()+"  - {name: others, entity_type: user}\n")
+	with := loadConfig(t, sourcesConfig()+"  - {name: others, model: {train: {every: 0}}, entity_type: user}\n")
 	without := loadConfig(t, sourcesConfig())
 	e := newEngine(t, with, memory, nil)
 	r := run(t, e)
